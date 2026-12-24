@@ -1,0 +1,496 @@
+diff --git a/build.gradle.kts b/build.gradle.kts
+index 4785621fed4d1ea3b510ab09c56dad236c07c6bc..a4fcd0c5a61eccdebb4ffff2e426eef551306d08 100644
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -109,6 +109,7 @@ project(":desktop") {
+         "implementation"(project(":core"))
+         "implementation"("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
+         "implementation"("com.badlogicgames.gdx:gdx-backend-lwjgl3:$gdxVersion")
++        "implementation"("com.badlogicgames.gdx:gdx-backend-headless:$gdxVersion")
+         "implementation"("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop")
+ 
+         "implementation"("com.badlogicgames.gdx:gdx-tools:$gdxVersion") {
+diff --git a/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt b/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
+index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..ce09e5b51113f0c1b47a4c3db4cb097cea1c411c 100644
+--- a/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
++++ b/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
+@@ -98,7 +98,13 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
+         val extraAiModifier = if (civInfo.isAI() && choice is INonPerpetualConstruction)
+             choice.getWeightForAiDecision(GameContext(civInfo, city))
+         else 1f
+-        choices.add(ConstructionChoice(choice, choiceModifier * extraAiModifier,
++        val rlCategory = when {
++            choice is Building -> if (choice.isAnyWonder()) "Wonder" else "Building"
++            choice is BaseUnit -> if (choice.isMilitary) "Military" else "Worker"
++            else -> ""
++        }
++        val rlModifier = civInfo.rlConstructionWeights[rlCategory] ?: 1f
++        choices.add(ConstructionChoice(choice, choiceModifier * extraAiModifier * rlModifier,
+             cityConstructions.getRemainingWork(choice.name), cityConstructions.productionForConstruction(choice.name)))
+     }
+ 
+diff --git a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
+index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..79c07786cd8dfb5246576c4d4bf1c57f9f4615ad 100644
+--- a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
++++ b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
+@@ -587,7 +587,11 @@ object NextTurnAutomation {
+         if (civInfo.isCityState) return
+         if (civInfo.isOneCityChallenger()) return
+         if (civInfo.cities.none()) return
+-        if (civInfo.getHappiness() <= civInfo.cities.size) return
++        // RL: peso 0 = niente coloni; peso > 1 = espansione prioritaria (condizioni prudenziali allentate)
++        val rlSettler = civInfo.rlConstructionWeights["Settler"] ?: 1f
++        if (rlSettler <= 0f) return
++        val rushSettlers = rlSettler > 1f
++        if (civInfo.getHappiness() <= (if (rushSettlers) 0 else civInfo.cities.size)) return
+         if (CivilianUnitAutomation.isLateGame(civInfo)) return // all suitable land should be occupied already; there will only be a risk of the settler getting bombed
+ 
+         // This is a tough one - if we don't ignore conditionals we could have units that can found only on certain tiles that are ignored
+@@ -603,13 +607,13 @@ object NextTurnAutomation {
+                         .none { unique -> it.matchesFilter(unique.params[0], civInfo.state) } }
+         if (settlerUnits.isEmpty()) return
+ 
+-        if (civInfo.units.getCivUnits().count { it.isMilitary() } < civInfo.cities.size) return // We need someone to defend them first
++        if (!rushSettlers && civInfo.units.getCivUnits().count { it.isMilitary() } < civInfo.cities.size) return // We need someone to defend them first
+ 
+         val bestCity = civInfo.cities
+             .filterNot { it.isPuppet || it.population.population < 3 }
+             .maxByOrNull { it.cityStats.currentCityStats.production }
+             ?: return
+-        if (bestCity.cityConstructions.getBuiltBuildings().count() > 1) // 2 buildings or more, otherwise focus on self first
++        if (rushSettlers || bestCity.cityConstructions.getBuiltBuildings().count() > 1) // 2 buildings or more, otherwise focus on self first
+             bestCity.cityConstructions.setCurrentConstruction(settlerUnits.minByOrNull { it.cost }!!.name)
+     }
+ 
+diff --git a/core/src/com/unciv/logic/civilization/Civilization.kt b/core/src/com/unciv/logic/civilization/Civilization.kt
+index 3b013ba9094f370bf18c7c7980a8b7617b57cd2a..d2bd92c9c54719ce143e0e73fb6085e0388a8ad4 100644
+--- a/core/src/com/unciv/logic/civilization/Civilization.kt
++++ b/core/src/com/unciv/logic/civilization/Civilization.kt
+@@ -419,8 +419,17 @@ class Civilization : IsPartOfGameInfoSerialization {
+ 
+     }
+ 
++    /** RL: strategia imposta dall'agente; ha precedenza sulla personalità della nazione. */
++    @Transient
++    var personalityOverride: Personality? = null
++
++    /** RL: moltiplicatori per categoria di costruzione (Settler, Military, Worker, Building, Wonder). */
++    @Transient
++    var rlConstructionWeights: Map<String, Float> = emptyMap()
++
+     @Readonly
+     fun getPersonality(): Personality {
++        personalityOverride?.let { return it }
+         return if (isAIOrAutoPlaying()) gameInfo.ruleset.personalities[nation.personality] ?: Personality.neutralPersonality
+         else Personality.neutralPersonality
+     }
+diff --git a/core/src/com/unciv/models/ruleset/nation/Personality.kt b/core/src/com/unciv/models/ruleset/nation/Personality.kt
+index 10a1dd2fd8351393d99145b4ded0105876cd5e2c..7dbf30a93767913af5b50b807f003f4a9bb339d7 100644
+--- a/core/src/com/unciv/models/ruleset/nation/Personality.kt
++++ b/core/src/com/unciv/models/ruleset/nation/Personality.kt
+@@ -98,6 +98,9 @@ class Personality: RulesetObject() {
+         }
+     }
+ 
++    /** RL: imposta un singolo valore (0..10). */
++    fun setFocus(value: PersonalityValue, amount: Float) = nameToVariable(value).set(amount)
++
+     /**
+      * Scales the value to a more meaningful range, where 10 is 2, and 5 is 1, and 0 is 0
+      */
+diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
+index f699e930957e043e7c8f60d2d7a37400d4e88d15..5efea135ce4b2ed725b6d0a4de91df66ffee1569 100644
+--- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
++++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
+@@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
+ import com.unciv.UncivGame
+ import com.unciv.app.desktop.DesktopScreenMode.Companion.getMaximumWindowBounds
+ import com.unciv.json.json
++import com.unciv.ui.audio.MusicController
+ import com.unciv.logic.files.SETTINGS_FILE_NAME
+ import com.unciv.logic.files.UncivFiles
+ import com.unciv.models.metadata.GameSettings
+@@ -38,6 +39,371 @@ internal object DesktopLauncher {
+     @JvmStatic
+     fun main(arg: Array<String>) {
+ 
++        // --- RL TRAINING: persistent JVM server mode ---
++        if (arg.contains("--server")) {
++            val initLatch = java.util.concurrent.CountDownLatch(1)
++            val doneLatch = java.util.concurrent.CountDownLatch(1)
++            var serverExitCode = 0
++            val serverConfig = com.badlogic.gdx.backends.headless.HeadlessApplicationConfiguration()
++            serverConfig.updatesPerSecond = -1
++            com.badlogic.gdx.backends.headless.HeadlessApplication(
++                object : com.badlogic.gdx.ApplicationAdapter() {
++                    override fun create() {
++                        var initOk = false
++                        try {
++                            // RL: manda i log del gioco su stderr così stdout resta pulito
++                            // per il protocollo comando→risposta (evita righe come SoundPlayer$Preloader).
++                            com.unciv.utils.Log.backend = object : com.unciv.utils.LogBackend {
++                                override fun debug(tag: com.unciv.utils.Tag, curThreadName: String, msg: String) {
++                                    System.err.println("[$curThreadName] [${tag.name}] $msg")
++                                }
++                                override fun error(tag: com.unciv.utils.Tag, curThreadName: String, msg: String) {
++                                    System.err.println("[$curThreadName] [${tag.name}] [ERROR] $msg")
++                                }
++                                override fun isRelease(): Boolean = false
++                                override fun getSystemInfo(): String = ""
++                            }
++                            val game = UncivGame(isConsoleMode = false)
++                            UncivGame.Current = game
++                            game.settings = com.unciv.models.metadata.GameSettings()
++                            UncivFiles.saverLoader = DesktopSaverLoader()
++                            UncivFiles.preferExternalStorage = false
++                            game.files = UncivFiles(com.badlogic.gdx.Gdx.files)
++                            game.musicController = MusicController()
++                            com.unciv.models.ruleset.RulesetCache.loadRulesets(consoleMode = false, noMods = false)
++                            println("READY")
++                            System.out.flush()
++                            initOk = true
++                        } catch (e: Exception) {
++                            System.err.println("INIT_ERROR: ${e.message}")
++                            System.err.flush()
++                            serverExitCode = 1
++                        }
++                        initLatch.countDown()
++                        if (!initOk) {
++                            doneLatch.countDown()
++                            com.badlogic.gdx.Gdx.app.exit()
++                            return
++                        }
++                        val reader = java.io.BufferedReader(java.io.InputStreamReader(System.`in`))
++                        while (true) {
++                            val line = reader.readLine() ?: break
++                            val trimmed = line.trim()
++                            if (trimmed == "quit") break
++                            if (trimmed.startsWith("advance ")) {
++                                val pathStr = trimmed.removePrefix("advance ").trim()
++                                try {
++                                    val file = java.io.File(pathStr)
++                                    val gameData = file.readText(Charsets.UTF_8)
++                                    val gameInfo = UncivFiles.gameInfoFromString(gameData)
++                                    gameInfo.nextTurn()
++                                    val savedJson = UncivFiles.gameInfoToString(gameInfo)
++                                    file.writeText(savedJson, Charsets.UTF_8)
++                                    println("ok ${gameInfo.turns}")
++                                } catch (e: Exception) {
++                                    val msg = e.message?.replace('\n', ' ')?.replace('\r', ' ') ?: "unknown"
++                                    println("error $msg")
++                                }
++                                System.out.flush()
++                            } else if (trimmed.startsWith("newgame ")) {
++                                // newgame <path> <difficulty> <seed> <opponent> → duello India (Human) vs opponent (AI)
++                                // → "ok <turn>" | "error ..."
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val params = com.unciv.models.metadata.GameParameters().apply {
++                                        difficulty = parts[2]
++                                        numberOfCityStates = 0
++                                        minNumberOfCityStates = 0
++                                        maxNumberOfCityStates = 0
++                                        noBarbarians = true
++                                        players = arrayListOf(
++                                            com.unciv.models.metadata.Player("India", com.unciv.logic.civilization.PlayerType.Human),
++                                            com.unciv.models.metadata.Player(parts[4], com.unciv.logic.civilization.PlayerType.AI)
++                                        )
++                                    }
++                                    val mapParams = com.unciv.logic.map.MapParameters().apply {
++                                        mapSize = com.unciv.logic.map.MapSize.Tiny
++                                        seed = parts[3].toLong()
++                                        reseed()
++                                        seed = parts[3].toLong()
++                                    }
++                                    val gameInfo = com.unciv.logic.GameStarter.startNewGame(
++                                        com.unciv.models.metadata.GameSetupInfo(params, mapParams))
++                                    java.io.File(parts[1]).writeText(UncivFiles.gameInfoToString(gameInfo), Charsets.UTF_8)
++                                    println("ok ${gameInfo.turns}")
++                                } catch (e: Throwable) {
++                                    val msg = "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' ')
++                                    println("error $msg")
++                                }
++                                System.out.flush()
++                            } else if (trimmed.startsWith("autoturn ")) {
++                                // autoturn <path> <n> [Focus=v,Focus=v] → l'AI del motore gioca <n> turni per la civ
++                                // umana, seguendo la strategia indicata (PersonalityValue 0..10, default 5) → "ok <turn>"
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val file = java.io.File(parts[1])
++                                    val gameInfo = UncivFiles.gameInfoFromString(file.readText(Charsets.UTF_8))
++                                    UncivGame.Current.gameInfo = gameInfo
++                                    val techGoals = ArrayList<String>()
++                                    var declareWar = false
++                                    if (parts.size > 3) {
++                                        // chiavi: <PersonalityValue> | w.<categoria> (peso) | tech.<Nome_Tech> (obiettivi in ordine) | war (1 = dichiara)
++                                        val strategy = com.unciv.models.ruleset.nation.Personality()
++                                        val weights = HashMap<String, Float>()
++                                        for (entry in parts[3].split(",")) {
++                                            val (key, amount) = entry.split("=")
++                                            when {
++                                                key == "war" -> declareWar = amount.toFloat() > 0f
++                                                key.startsWith("w.") -> weights[key.removePrefix("w.")] = amount.toFloat()
++                                                key.startsWith("tech.") -> techGoals.add(key.removePrefix("tech.").replace('_', ' '))
++                                                else -> strategy.setFocus(com.unciv.models.ruleset.nation.PersonalityValue.valueOf(key), amount.toFloat())
++                                            }
++                                        }
++                                        gameInfo.currentPlayerCiv.personalityOverride = strategy
++                                        gameInfo.currentPlayerCiv.rlConstructionWeights = weights
++                                    }
++                                    for (i in 1..parts[2].toInt()) {
++                                        val civ = gameInfo.currentPlayerCiv
++                                        if (civ.isDefeated() || gameInfo.victoryData != null) break
++                                        val goal = techGoals.firstOrNull { !civ.tech.isResearched(it) }
++                                        if (goal != null) {
++                                            val path = civ.tech.getRequiredTechsToDestination(gameInfo.ruleset.technologies[goal]!!)
++                                            if (path.isNotEmpty()) civ.tech.techsToResearch = ArrayList(path.map { it.name })
++                                        }
++                                        if (declareWar) for (other in civ.getKnownCivs().filter { it.isMajorCiv() }.toList()) {
++                                            val relation = civ.getDiplomacyManager(other)!!
++                                            if (relation.canDeclareWar()) relation.declareWar()
++                                        }
++                                        // da Human il motore non sceglie costruzioni/promozioni: AI solo durante l'automazione
++                                        civ.playerType = com.unciv.logic.civilization.PlayerType.AI
++                                        try { com.unciv.logic.civilization.managers.TurnManager(civ).automateTurn() }
++                                        finally { civ.playerType = com.unciv.logic.civilization.PlayerType.Human }
++                                        gameInfo.nextTurn()
++                                    }
++                                    file.writeText(UncivFiles.gameInfoToString(gameInfo), Charsets.UTF_8)
++                                    println("ok ${gameInfo.turns}")
++                                } catch (e: Throwable) {
++                                    val msg = "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' ')
++                                    println("error $msg")
++                                }
++                                System.out.flush()
++                            } else if (trimmed.startsWith("move ")) {
++                                // move <path> <unitId> <clock>  — clock in {2,4,6,8,10,12}
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val file = java.io.File(parts[1])
++                                    val unitId = parts[2].toInt()
++                                    val clock = parts[3].toInt()
++                                    val gameInfo = UncivFiles.gameInfoFromString(file.readText(Charsets.UTF_8))
++                                    val civ = gameInfo.civilizations.firstOrNull { it.civName == "India" }
++                                    val unit = civ?.units?.getUnitById(unitId)
++                                    if (unit == null) {
++                                        println("error no_unit")
++                                    } else {
++                                        val tile = unit.getTile()
++                                        val dest = tile.neighbors.firstOrNull {
++                                            gameInfo.tileMap.getNeighborTileClockPosition(tile, it) == clock
++                                        }
++                                        when {
++                                            dest == null -> println("illegal no_neighbor")
++                                            !unit.movement.canMoveTo(dest) -> println("illegal cannot_move")
++                                            else -> {
++                                                unit.movement.moveToTile(dest)
++                                                file.writeText(UncivFiles.gameInfoToString(gameInfo), Charsets.UTF_8)
++                                                val p = unit.getTile().position
++                                                println("moved $unitId ${p.x.toInt()} ${p.y.toInt()} ${unit.currentMovement}")
++                                            }
++                                        }
++                                    }
++                                } catch (e: Exception) {
++                                    val msg = e.message?.replace('\n', ' ')?.replace('\r', ' ') ?: "unknown"
++                                    println("error $msg")
++                                }
++                                System.out.flush()
++                            } else if (trimmed.startsWith("legalmoves ")) {
++                                // legalmoves <path> <unitId>  → "legal <clock> <clock> ..."
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val file = java.io.File(parts[1])
++                                    val unitId = parts[2].toInt()
++                                    val gameInfo = UncivFiles.gameInfoFromString(file.readText(Charsets.UTF_8))
++                                    val civ = gameInfo.civilizations.firstOrNull { it.civName == "India" }
++                                    val unit = civ?.units?.getUnitById(unitId)
++                                    if (unit == null) {
++                                        println("error no_unit")
++                                    } else {
++                                        val tile = unit.getTile()
++                                        val clocks = tile.neighbors
++                                            .filter { unit.movement.canMoveTo(it) }
++                                            .map { gameInfo.tileMap.getNeighborTileClockPosition(tile, it) }
++                                            .sorted()
++                                        println("legal " + clocks.joinToString(" "))
++                                    }
++                                } catch (e: Exception) {
++                                    val msg = e.message?.replace('\n', ' ')?.replace('\r', ' ') ?: "unknown"
++                                    println("error $msg")
++                                }
++                                System.out.flush()
++                            } else if (trimmed.startsWith("foundcity ")) {
++                                // foundcity <path> <unitId>  → "founded <x> <y>" | "illegal ..." | "error ..."
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val file = java.io.File(parts[1])
++                                    val unitId = parts[2].toInt()
++                                    val gameInfo = UncivFiles.gameInfoFromString(file.readText(Charsets.UTF_8))
++                                    val civ = gameInfo.civilizations.firstOrNull { it.civName == "India" }
++                                    val unit = civ?.units?.getUnitById(unitId)
++                                    when {
++                                        unit == null -> println("error no_unit")
++                                        !unit.hasUnique(com.unciv.models.ruleset.unique.UniqueType.FoundCity) ->
++                                            println("error not_settler")
++                                        !unit.hasMovement() || !unit.getTile().canBeSettled(civ!!) ->
++                                            println("illegal cannot_settle")
++                                        else -> {
++                                            val pos = unit.getTile().position
++                                            civ!!.addCity(pos, unit)
++                                            unit.destroy()
++                                            file.writeText(UncivFiles.gameInfoToString(gameInfo), Charsets.UTF_8)
++                                            println("founded ${pos.x.toInt()} ${pos.y.toInt()}")
++                                        }
++                                    }
++                                } catch (e: Throwable) {
++                                    val msg = "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' ')
++                                    println("error $msg")
++                                }
++                                System.out.flush()
++                            } else if (trimmed.startsWith("improve ")) {
++                                // improve <path> <unitId> → costruisce il miglioramento che connette
++                                // la risorsa sul tile del Worker → "improving <name> <turns>" | "illegal ..." | "error ..."
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val file = java.io.File(parts[1])
++                                    val unitId = parts[2].toInt()
++                                    val gameInfo = UncivFiles.gameInfoFromString(file.readText(Charsets.UTF_8))
++                                    val civ = gameInfo.civilizations.firstOrNull { it.civName == "India" }
++                                    val unit = civ?.units?.getUnitById(unitId)
++                                    if (unit == null) {
++                                        println("error no_unit")
++                                    } else {
++                                        val tile = unit.getTile()
++                                        val resourceName = tile.resource
++                                        val resource = if (resourceName != null) gameInfo.ruleset.tileResources[resourceName] else null
++                                        val impName = resource?.improvement ?: resource?.improvedBy?.firstOrNull()
++                                        val improvement = if (impName != null) gameInfo.ruleset.tileImprovements[impName] else null
++                                        when {
++                                            improvement == null -> println("illegal no_resource_improvement")
++                                            !unit.canBuildImprovement(improvement, tile) -> println("illegal cannot_build")
++                                            else -> {
++                                                tile.startWorkingOnImprovement(improvement, civ!!, unit)
++                                                file.writeText(UncivFiles.gameInfoToString(gameInfo), Charsets.UTF_8)
++                                                println("improving ${improvement.name} ${tile.turnsToImprovement}")
++                                            }
++                                        }
++                                    }
++                                } catch (e: Throwable) {
++                                    val msg = "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' ')
++                                    println("error $msg")
++                                }
++                                System.out.flush()
++                            } else if (trimmed.startsWith("buildroad ")) {
++                                // buildroad <path> <unitId> → costruisce la strada (Road) sul tile corrente
++                                // del Worker → "improving Road <turns>" | "illegal ..." | "error ..."
++                                // Riusa lo stesso prefisso "improving " del comando `improve` per
++                                // mantenere il parser headless Python unico (Sessione 41 fix).
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val file = java.io.File(parts[1])
++                                    val unitId = parts[2].toInt()
++                                    val gameInfo = UncivFiles.gameInfoFromString(file.readText(Charsets.UTF_8))
++                                    val civ = gameInfo.civilizations.firstOrNull { it.civName == "India" }
++                                    val unit = civ?.units?.getUnitById(unitId)
++                                    if (unit == null) {
++                                        println("error no_unit")
++                                    } else {
++                                        val tile = unit.getTile()
++                                        val road = gameInfo.ruleset.tileImprovements["Road"]
++                                        when {
++                                            road == null -> println("illegal no_road_in_ruleset")
++                                            !unit.canBuildImprovement(road, tile) -> println("illegal cannot_build")
++                                            else -> {
++                                                tile.startWorkingOnImprovement(road, civ!!, unit)
++                                                file.writeText(UncivFiles.gameInfoToString(gameInfo), Charsets.UTF_8)
++                                                println("improving ${road.name} ${tile.turnsToImprovement}")
++                                            }
++                                        }
++                                    }
++                                } catch (e: Throwable) {
++                                    val msg = "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' ')
++                                    println("error $msg")
++                                }
++                                System.out.flush()
++                            }
++                        }
++                        doneLatch.countDown()
++                        com.badlogic.gdx.Gdx.app.exit()
++                    }
++                },
++                serverConfig
++            )
++            initLatch.await()
++            doneLatch.await()
++            exitProcess(serverExitCode)
++        }
++        // --- END RL TRAINING: server mode ---
++
++        // --- RL TRAINING: headless turn advancement ---
++        val advanceTurnArg = arg.indexOf("--advance-turn")
++        val saveFileArg = arg.indexOf("--save-file")
++        if (advanceTurnArg >= 0) {
++            if (saveFileArg < 0 || saveFileArg + 1 >= arg.size) {
++                println("Usage: Unciv.jar --advance-turn --save-file <path>")
++                exitProcess(1)
++            }
++            val savePathStr = arg[saveFileArg + 1]
++            val savePath = java.io.File(savePathStr)
++            if (!savePath.exists()) {
++                println("Save file not found: ${savePath.absolutePath}")
++                exitProcess(1)
++            }
++            // Use HeadlessApplication so Gdx.files reads jsons from inside the JAR (classpath).
++            // HeadlessApplication is non-blocking — use a latch so main thread waits for create().
++            val latch = java.util.concurrent.CountDownLatch(1)
++            var rlExitCode = 0
++            val headlessConfig = com.badlogic.gdx.backends.headless.HeadlessApplicationConfiguration()
++            headlessConfig.updatesPerSecond = -1
++            com.badlogic.gdx.backends.headless.HeadlessApplication(
++                object : com.badlogic.gdx.ApplicationAdapter() {
++                    override fun create() {
++                        try {
++                            val game = UncivGame(isConsoleMode = false)
++                            UncivGame.Current = game
++                            game.settings = com.unciv.models.metadata.GameSettings()
++                            UncivFiles.saverLoader = DesktopSaverLoader()
++                            UncivFiles.preferExternalStorage = false
++                            game.files = UncivFiles(com.badlogic.gdx.Gdx.files)
++                            game.musicController = MusicController()
++                            com.unciv.models.ruleset.RulesetCache.loadRulesets(consoleMode = false, noMods = false)
++                            val gameData = savePath.readText(Charsets.UTF_8)
++                            val gameInfo = UncivFiles.gameInfoFromString(gameData)
++                            gameInfo.nextTurn()
++                            val savedJson = UncivFiles.gameInfoToString(gameInfo)
++                            savePath.writeText(savedJson, Charsets.UTF_8)
++                            println("TURN_ADVANCED:${gameInfo.turns}")
++                        } catch (e: Exception) {
++                            System.err.println("ERROR: ${e.message}")
++                            rlExitCode = 1
++                        }
++                        latch.countDown()
++                        com.badlogic.gdx.Gdx.app.exit()
++                    }
++                },
++                headlessConfig
++            )
++            latch.await()
++            exitProcess(rlExitCode)
++        }
++        // --- END RL TRAINING ---
++
+         // Find the index of the "-creategame" parameter
+         val createGameArg = arg.find { it.startsWith("--creategame=") }
+         if (createGameArg != null) {
+diff --git a/gradle/wrapper/gradle-wrapper.properties b/gradle/wrapper/gradle-wrapper.properties
+index e2847c820046b34569292608a035c8ffc83be95a..ca025c83a7cc5e4f5eb7bc7a5ff8cae62df35ffb 100644
+--- a/gradle/wrapper/gradle-wrapper.properties
++++ b/gradle/wrapper/gradle-wrapper.properties
+@@ -1,6 +1,6 @@
+ distributionBase=GRADLE_USER_HOME
+ distributionPath=wrapper/dists
+-distributionUrl=https\://services.gradle.org/distributions/gradle-8.11.1-bin.zip
++distributionUrl=https\://services.gradle.org/distributions/gradle-8.14-bin.zip
+ networkTimeout=10000
+ validateDistributionUrl=true
+ zipStoreBase=GRADLE_USER_HOME

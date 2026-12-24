@@ -35,6 +35,9 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **Leve dirette** (pesi di costruzione, obiettivi tech, guerra): effetto forte ma tutti e 5 i piani fissi provati sono PEGGIORI della neutra (10 mappe, turno 240: quota punteggio 0.47 neutra contro 0.09-0.20). I pesi erano troppo estremi: provare valori moderati, scelti in base alla situazione.
 - Dashboard: mappa esagonale in diretta e modalità `--watch` (un turno alla volta).
 
+### Motore versionato
+- `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
+
 ### Decisione dell'utente: agente completo
 - L'RL deve decidere **tutto**, non solo la strategia. Piano a tappe in `md_file_x_claude_code/27_agente_completo.md`.
 - **Limite noto dei duelli attuali**: `victoryTypes` vuoto, quindi si vince solo per eliminazione. Vale anche per il training di prova e per il suo confronto. Da correggere nella Tappa 0.

@@ -1,0 +1,2 @@
+engine/unciv-rl.patch -text
+engine/save_patch.sh text eol=lf
