@@ -1,0 +1,36 @@
+"""Test dell'aggiornamento PPO sulle decisioni (senza JVM)."""
+
+import copy
+
+import numpy as np
+import pytest
+import torch
+
+from src.agents.decision_policy import DecisionEncoder, DecisionPolicy, collate
+from tests.test_decisions import VOCABULARY, make_decision
+from train_decision_rl import advantages, build_batch, update
+
+HYPER = {"epochs": 4, "batch_size": 64, "clip": 0.2, "value_weight": 0.5, "reference_weight": 0.0, "max_grad_norm": 0.5}
+
+
+def test_advantages_with_lambda_one_equal_outcome_minus_value():
+    values = np.array([0.2, 0.5, 0.9])
+    assert advantages(values, 1.0, 1.0) == pytest.approx([0.8, 0.5, 0.1])
+
+
+def test_advantages_with_lambda_zero_are_one_step_changes():
+    assert advantages(np.array([0.2, 0.5]), 0.0, 0.0) == pytest.approx([0.3, -0.5])
+
+
+def test_update_prefers_the_winning_option():
+    torch.manual_seed(0)
+    policy = DecisionPolicy(DecisionEncoder(VOCABULARY), hidden=16, embedding=4).eval()
+    reference = copy.deepcopy(policy)
+    optimizer = torch.optim.Adam(policy.parameters(), lr=0.003)
+    for _ in range(15):
+        games = [([{**make_decision(), "action": action}], {"won": action == 1}) for action in [0, 1] * 16]
+        update(policy, optimizer, build_batch(policy, reference, games, 0.95), HYPER)
+    assert policy.choose(make_decision()) == 1
+    logits, _ = policy(*collate(
+        [policy.encoder.encode(make_decision())]))
+    assert logits[0].softmax(0)[1] > 0.8

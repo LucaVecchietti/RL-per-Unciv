@@ -125,3 +125,15 @@ decision:
     value_weight: 0.5             # peso della stima di vittoria rispetto all'imitazione
     validation_fraction: 0.15     # quota di PARTITE (non di decisioni) tenuta da parte
     patience: 4
+  rl:
+    seeds_start: 2000000          # mappe disgiunte da valutazione e registrazione
+    seeds_end: 9000000
+    games_per_update: 64
+    epochs: 4
+    batch_size: 512
+    learning_rate: 0.0001
+    clip: 0.2
+    lambda: 0.95
+    value_weight: 0.5
+    reference_weight: 0.02        # freno all'allontanamento dal maestro
+    max_grad_norm: 0.5

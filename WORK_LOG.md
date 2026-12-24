@@ -52,7 +52,9 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Motore: `RlDecider` (punto di decisione nell'automazione) e `RlSession` (partita in memoria, comandi `play` e `vocab`); JAR in `unciv/Unciv-decisions.jar`.
 - Python: `decision_game.py`, `game_pool.py`, `decision_policy.py`, `record_decisions.py`, `train_imitation.py`, `evaluate_decisions.py`, sezione config `decision:`, `tests/test_decisions.py`.
 - Misura su 8 partite: ~93 decisioni a partita (66 tecnologie, 25 politiche, 3 tecnologie gratuite).
-- TODO: registrare 600 partite, imitare, confrontare su 80 mappe col maestro, poi RL.
+- Registrate 600 partite del maestro senza errori (318 vinte, 53%). Imitazione su 90 partite tenute da parte: accordo 86% politiche (caso 19%), 53% tecnologie (caso 26%), 70% tecnologie gratuite (caso 29%).
+- `train_decision_rl.py`: PPO a partire dall'imitazione, ricompensa = vittoria, freno KL verso il maestro; testato senza JVM (`tests/test_decision_rl.py`), non ancora lanciato su partite vere.
+- TODO: confronto imitazione/maestro su 80 mappe, poi RL.
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
