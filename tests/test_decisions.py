@@ -1,0 +1,130 @@
+"""Test di protocollo, codifica e rete delle decisioni (senza JVM)."""
+
+import sys
+
+import pytest
+import torch
+
+from src.agents.decision_policy import DecisionEncoder, DecisionPolicy, collate
+from src.envs.decision_game import DecisionGame, EngineError
+from src.utils.game_pool import run_games
+
+VOCABULARY = {"techs": [["Agriculture", 0], ["Pottery", 1], ["Mining", 1]], "policies": [["Liberty", 0], ["Honor", 0]]}
+
+
+def make_decision(kind="tech", options=(("Pottery", 22), ("Mining", 30)), opponent=None):
+    return {"type": kind, "turn": 5, "era": 0, "cities": 1, "war": False, "known": opponent is not None,
+            "me": [4, 0, 0, 0, 0, 0, 28, -9, 1, 0], "opp": opponent, "income": [5, 3, 5, 6, -2, 0],
+            "culture": [6, 15, 0], "techs": ["Agriculture"], "policies": [], "options": [list(o) for o in options],
+            "teacher": 0}
+
+
+FAKE_ENGINE = r'''
+import sys, json
+print("Loaded rulesets"); print("READY", flush=True)
+for line in sys.stdin:
+    p = line.split()
+    if p[0] == "vocab": print('V {"techs": [], "policies": []}', flush=True)
+    elif p[0] == "play" and p[2] == "13": print("error boom", flush=True)
+    elif p[0] == "play" and p[2] == "14": sys.exit(1)
+    elif p[0] == "play" and p[2] == "15":
+        import time; time.sleep(60)
+    elif p[0] == "play" and p[5] == "-":
+        print('D {"type": "tech", "teacher": 1}'); print('E {"won": true}', flush=True)
+    elif p[0] == "play":
+        print('Q {"type": "tech", "teacher": 1}', flush=True)
+        print('E {"won": false, "answer": "%s"}' % sys.stdin.readline().strip(), flush=True)
+'''
+
+
+@pytest.fixture
+def game(tmp_path):
+    script = tmp_path / "engine.py"
+    script.write_text(FAKE_ENGINE)
+    instance = DecisionGame("unused", timeout=5)
+    instance._command = [sys.executable, str(script)]
+    yield instance
+    instance.close()
+
+
+def test_recording_returns_decisions_and_result(game):
+    decisions, result = game.play("Prince", 1, "Rome", 10)
+    assert decisions == [{"type": "tech", "teacher": 1}]
+    assert result == {"won": True}
+
+
+def test_agent_answer_reaches_engine(game):
+    decisions, result = game.play("Prince", 1, "Rome", 10, ["tech"], lambda decision: 3)
+    assert result["answer"] == "act 3"
+    assert decisions[0]["action"] == 3
+
+
+@pytest.mark.parametrize("seed", [13, 14])
+def test_engine_failure_raises_then_recovers(game, seed):
+    with pytest.raises(EngineError):
+        game.play("Prince", seed, "Rome", 10)
+    assert game.play("Prince", 1, "Rome", 10)[1] == {"won": True}
+
+
+def test_silent_engine_times_out(game):
+    game._timeout = 1
+    with pytest.raises(EngineError):
+        game.play("Prince", 15, "Rome", 10)
+
+
+def test_types_and_choose_go_together(game):
+    with pytest.raises(ValueError):
+        game.play("Prince", 1, "Rome", 10, ["tech"])
+
+
+def test_pool_skips_only_failed_games(monkeypatch):
+    class Fake:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(DecisionGame, "from_config", classmethod(lambda cls, config: Fake()))
+
+    def task(game, seed):
+        if seed == 2:
+            raise EngineError("boom")
+        return {"seed": seed}
+
+    assert dict(run_games({}, [1, 2, 3], task, 2)) == {1: {"seed": 1}, 3: {"seed": 3}}
+
+
+def test_encoder_handles_unknown_and_known_opponent():
+    encoder = DecisionEncoder(VOCABULARY)
+    for opponent in (None, [1] * 10):
+        state, ids, features = encoder.encode(make_decision(opponent=opponent))
+        assert state.shape == (encoder.state_size,)
+        assert ids.tolist() == [1, 2]
+        assert features.shape == (2, 2)
+    with pytest.raises(ValueError):
+        encoder.encode(make_decision(kind="altro"))
+
+
+def test_padding_does_not_change_scores_and_is_never_chosen():
+    encoder = DecisionEncoder(VOCABULARY)
+    policy = DecisionPolicy(encoder, hidden=16, embedding=4).eval()
+    small = encoder.encode(make_decision())
+    large = encoder.encode(make_decision(options=(("Pottery", 1), ("Mining", 2), ("Agriculture", 3))))
+    alone, _ = policy(*collate([small]))
+    together, _ = policy(*collate([small, large]))
+    assert torch.allclose(alone[0], together[0, :2], atol=1e-5)
+    assert together[0, 2] < -1e8
+
+
+def test_policy_can_imitate_and_survives_saving(tmp_path):
+    torch.manual_seed(0)
+    encoder = DecisionEncoder(VOCABULARY)
+    policy = DecisionPolicy(encoder, hidden=16, embedding=4)
+    decisions = [make_decision(), make_decision("policy", (("Liberty", 0), ("Honor", 0)))]
+    batch, target = collate([encoder.encode(d) for d in decisions]), torch.tensor([1, 0])
+    optimizer = torch.optim.Adam(policy.parameters(), lr=0.01)
+    for _ in range(100):
+        optimizer.zero_grad()
+        torch.nn.functional.cross_entropy(policy(*batch)[0], target).backward()
+        optimizer.step()
+    policy.save(tmp_path / "p.pt")
+    loaded = DecisionPolicy.load(tmp_path / "p.pt")
+    assert [loaded.choose(d) for d in decisions] == [1, 0]

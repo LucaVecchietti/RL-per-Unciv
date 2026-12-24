@@ -1,0 +1,104 @@
+"""Partita in memoria nella JVM, una decisione alla volta (protocollo di RlSession.kt)."""
+
+import json
+import subprocess
+import threading
+from typing import Callable, Iterable, Optional
+
+Chooser = Callable[[dict], int]
+
+
+class EngineError(RuntimeError):
+    """Il motore ha risposto con un errore, è morto o non risponde."""
+
+
+class DecisionGame:
+    """Un processo JVM che gioca partite complete; riavviato da solo se muore."""
+
+    def __init__(self, jar_path: str, java_path: str = "java", java_options: Optional[list[str]] = None,
+                 timeout: float = 180) -> None:
+        self._command = [java_path, *(java_options or []), "-jar", jar_path, "--server"]
+        self._timeout = timeout
+        self._process: Optional[subprocess.Popen] = None
+
+    @classmethod
+    def from_config(cls, config: dict) -> "DecisionGame":
+        """Costruisce il gioco dalle sezioni `decision` e `unciv` del config."""
+        unciv = config.get("unciv", {})
+        return cls(config["decision"]["jar_path"], unciv.get("java_path", "java"),
+                   unciv.get("java_options"), config["decision"]["timeout"])
+
+    def vocabulary(self) -> dict:
+        """Elenco stabile di tecnologie e politiche del ruleset."""
+        self._send("vocab")
+        return json.loads(self._read(("V ",))[2:])
+
+    def play(self, difficulty: str, seed: int, opponent: str, max_turns: int,
+             types: Iterable[str] = (), choose: Optional[Chooser] = None) -> tuple[list[dict], dict]:
+        """
+        Gioca una partita.
+
+        Args:
+            types: decisioni affidate a `choose`; vuoto = il motore gioca da solo e tutto viene registrato.
+            choose: riceve la decisione e restituisce l'indice dell'opzione.
+
+        Returns:
+            (decisioni, risultato); con `choose` ogni decisione contiene anche "action".
+        """
+        types = list(types)
+        if bool(types) != (choose is not None):
+            raise ValueError("types e choose vanno indicati insieme")
+        self._send(f"play {difficulty} {seed} {opponent} {max_turns} {','.join(types) or '-'}")
+        decisions: list[dict] = []
+        while True:
+            line = self._read(("D ", "Q ", "E "))
+            payload = json.loads(line[2:])
+            if line[0] == "E":
+                return decisions, payload
+            if line[0] == "Q":
+                payload["action"] = int(choose(payload))
+                self._send(f"act {payload['action']}")
+            decisions.append(payload)
+
+    def close(self) -> None:
+        """Termina la JVM."""
+        process, self._process = self._process, None
+        if process is not None:
+            process.kill()
+            process.wait()
+            process.stdin.close()
+            process.stdout.close()
+
+    def _start(self) -> None:
+        self._process = subprocess.Popen(
+            self._command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,  # mai PIPE senza lettore: bloccherebbe la JVM
+            text=True, encoding="utf-8", errors="replace", bufsize=1)
+        self._read(("READY",))
+
+    def _send(self, command: str) -> None:
+        if self._process is None or self._process.poll() is not None:
+            self.close()
+            self._start()
+        try:
+            self._process.stdin.write(command + "\n")
+            self._process.stdin.flush()
+        except OSError as error:
+            self.close()
+            raise EngineError(f"JVM terminata: {error}") from error
+
+    def _read(self, prefixes: tuple[str, ...]) -> str:
+        """Prossima riga del protocollo; uccide la JVM se tace oltre il timeout."""
+        process = self._process
+        watchdog = threading.Timer(self._timeout, process.kill)
+        watchdog.start()
+        try:
+            for line in iter(process.stdout.readline, ""):
+                if line.startswith(prefixes):
+                    return line.rstrip("\n")
+                if line.startswith("error"):
+                    raise EngineError(line.strip())
+        finally:
+            watchdog.cancel()
+        self.close()
+        raise EngineError("JVM terminata o bloccata")

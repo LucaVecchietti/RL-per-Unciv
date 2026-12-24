@@ -10,6 +10,24 @@ index 4785621fed4d1ea3b510ab09c56dad236c07c6bc..a4fcd0c5a61eccdebb4ffff2e426eef5
          "implementation"("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop")
  
          "implementation"("com.badlogicgames.gdx:gdx-tools:$gdxVersion") {
+diff --git a/core/src/com/unciv/logic/automation/RlDecider.kt b/core/src/com/unciv/logic/automation/RlDecider.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd9940adc48d1ba6023f54e2441c2abea0c2b2f9
+--- /dev/null
++++ b/core/src/com/unciv/logic/automation/RlDecider.kt
+@@ -0,0 +1,12 @@
++package com.unciv.logic.automation
++
++import com.unciv.logic.civilization.Civilization
++import com.unciv.models.stats.INamed
++
++/**
++ * RL: punto di decisione. Dove l'automazione sta per scegliere, elenca le opzioni legali e la scelta
++ * del motore ("maestro"); l'implementazione può registrarla oppure sostituirla con quella dell'agente.
++ */
++interface RlDecider {
++    fun <T : INamed> choose(type: String, civInfo: Civilization, options: List<T>, teacher: T): T
++}
 diff --git a/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt b/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
 index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..ce09e5b51113f0c1b47a4c3db4cb097cea1c411c 100644
 --- a/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
@@ -30,10 +48,43 @@ index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..ce09e5b51113f0c1b47a4c3db4cb097c
      }
  
 diff --git a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
-index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..79c07786cd8dfb5246576c4d4bf1c57f9f4615ad 100644
+index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..5c15ffa446e29f7f79aeba93b08f626dcff03f37 100644
 --- a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
-@@ -587,7 +587,11 @@ object NextTurnAutomation {
+@@ -258,7 +258,8 @@ object NextTurnAutomation {
+                 it.any { it.getWeightForAiDecision(stateForConditionals) > 0 }
+             } ?: costs.last()
+             val chosenTech = mostExpensiveTechs.randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
+-            civInfo.tech.getFreeTechnology(chosenTech.name)
++            val freeTech = civInfo.rlDecider?.choose("freetech", civInfo, costs.flatten(), chosenTech) ?: chosenTech
++            civInfo.tech.getFreeTechnology(freeTech.name)
+         }
+         if (civInfo.tech.techsToResearch.isEmpty()) {
+             val costs = getGroupedResearchableTechs()
+@@ -277,7 +278,8 @@ object NextTurnAutomation {
+                     (cheapestTechs + techsAdvanced).randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
+                 }
+ 
+-            civInfo.tech.techsToResearch.add(techToResearch.name)
++            val finalTech = civInfo.rlDecider?.choose("tech", civInfo, costs.flatten(), techToResearch) ?: techToResearch
++            civInfo.tech.techsToResearch.add(finalTech.name)
+         }
+     }
+ 
+@@ -341,7 +343,11 @@ object NextTurnAutomation {
+                 else targetBranch.policies.filter { civInfo.policies.isAdoptable(it) }
+                     .randomWeighted { it.getWeightForAiDecision(civInfo.state) }
+ 
+-            civInfo.policies.adopt(policyToAdopt)
++            val finalPolicy = civInfo.rlDecider?.let { decider ->
++                val options = civInfo.gameInfo.ruleset.policies.values.filter { civInfo.policies.isAdoptable(it) }
++                decider.choose("policy", civInfo, options, policyToAdopt)
++            } ?: policyToAdopt
++            civInfo.policies.adopt(finalPolicy)
+         }
+     }
+ 
+@@ -587,7 +593,11 @@ object NextTurnAutomation {
          if (civInfo.isCityState) return
          if (civInfo.isOneCityChallenger()) return
          if (civInfo.cities.none()) return
@@ -46,7 +97,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..79c07786cd8dfb5246576c4d4bf1c57f
          if (CivilianUnitAutomation.isLateGame(civInfo)) return // all suitable land should be occupied already; there will only be a risk of the settler getting bombed
  
          // This is a tough one - if we don't ignore conditionals we could have units that can found only on certain tiles that are ignored
-@@ -603,13 +607,13 @@ object NextTurnAutomation {
+@@ -603,13 +613,13 @@ object NextTurnAutomation {
                          .none { unique -> it.matchesFilter(unique.params[0], civInfo.state) } }
          if (settlerUnits.isEmpty()) return
  
@@ -63,16 +114,20 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..79c07786cd8dfb5246576c4d4bf1c57f
      }
  
 diff --git a/core/src/com/unciv/logic/civilization/Civilization.kt b/core/src/com/unciv/logic/civilization/Civilization.kt
-index 3b013ba9094f370bf18c7c7980a8b7617b57cd2a..d2bd92c9c54719ce143e0e73fb6085e0388a8ad4 100644
+index 3b013ba9094f370bf18c7c7980a8b7617b57cd2a..52207399a845b9eabb65b66f2d4d7ddf422d2e02 100644
 --- a/core/src/com/unciv/logic/civilization/Civilization.kt
 +++ b/core/src/com/unciv/logic/civilization/Civilization.kt
-@@ -419,8 +419,17 @@ class Civilization : IsPartOfGameInfoSerialization {
+@@ -419,8 +419,21 @@ class Civilization : IsPartOfGameInfoSerialization {
  
      }
  
 +    /** RL: strategia imposta dall'agente; ha precedenza sulla personalità della nazione. */
 +    @Transient
 +    var personalityOverride: Personality? = null
++
++    /** RL: se presente, riceve le decisioni di questa civiltà (vedi [com.unciv.logic.automation.RlDecider]). */
++    @Transient
++    var rlDecider: com.unciv.logic.automation.RlDecider? = null
 +
 +    /** RL: moltiplicatori per categoria di costruzione (Settler, Military, Worker, Building, Wonder). */
 +    @Transient
@@ -99,7 +154,7 @@ index 10a1dd2fd8351393d99145b4ded0105876cd5e2c..7dbf30a93767913af5b50b807f003f4a
       * Scales the value to a more meaningful range, where 10 is 2, and 5 is 1, and 0 is 0
       */
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index f699e930957e043e7c8f60d2d7a37400d4e88d15..844c1b26427fee9f2766b3ce85b85926cd7956d9 100644
+index f699e930957e043e7c8f60d2d7a37400d4e88d15..7907536d984ddf99e3aef9ec1d5c74d32f34e22d 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -110,7 +165,7 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..844c1b26427fee9f2766b3ce85b85926
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -35,9 +36,404 @@ import kotlin.system.exitProcess
+@@ -35,9 +36,417 @@ import kotlin.system.exitProcess
  
  internal object DesktopLauncher {
  
@@ -217,6 +272,19 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..844c1b26427fee9f2766b3ce85b85926
 +                                } catch (e: Throwable) {
 +                                    val msg = "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' ')
 +                                    println("error $msg")
++                                }
++                                System.out.flush()
++                            } else if (trimmed == "vocab") {
++                                println("V " + RlSession.vocabulary(com.unciv.models.ruleset.RulesetCache[com.unciv.models.metadata.GameParameters().baseRuleset]!!))
++                                System.out.flush()
++                            } else if (trimmed.startsWith("play ")) {
++                                // play <difficulty> <seed> <opponent> <maxTurns> <tipi|-> → vedi RlSession
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val types = if (parts[5] == "-") emptySet() else parts[5].split(",").toSet()
++                                    RlSession(newDuel(parts[1], parts[2].toLong(), parts[3]), types, reader).play(parts[4].toInt())
++                                } catch (e: Throwable) {
++                                    println("error " + "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' '))
 +                                }
 +                                System.out.flush()
 +                            } else if (trimmed.startsWith("benchmark ")) {
@@ -515,6 +583,101 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..844c1b26427fee9f2766b3ce85b85926
          // Find the index of the "-creategame" parameter
          val createGameArg = arg.find { it.startsWith("--creategame=") }
          if (createGameArg != null) {
+diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..6b0c9fdbf7e70a0d140dd544cc5e7c35f9f56f73
+--- /dev/null
++++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
+@@ -0,0 +1,89 @@
++package com.unciv.app.desktop
++
++import com.unciv.UncivGame
++import com.unciv.logic.GameInfo
++import com.unciv.logic.automation.RlDecider
++import com.unciv.logic.civilization.Civilization
++import com.unciv.logic.civilization.PlayerType
++import com.unciv.logic.civilization.managers.TurnManager
++import com.unciv.models.ruleset.Policy
++import com.unciv.models.ruleset.Ruleset
++import com.unciv.models.ruleset.tech.Technology
++import com.unciv.models.stats.INamed
++import com.unciv.ui.screens.victoryscreen.RankingType
++import java.io.BufferedReader
++
++/**
++ * RL: una partita intera in memoria, una decisione alla volta.
++ *
++ * Righe emesse: `D {json}` decisione registrata (scelta del maestro applicata), `Q {json}` domanda all'agente
++ * (attende `act <indice>`), `E {json}` fine partita.
++ * [agentTypes] vuoto = solo registrazione; altrimenti i tipi non elencati restano al motore e non vengono emessi.
++ */
++internal class RlSession(private val game: GameInfo, private val agentTypes: Set<String>, private val reader: BufferedReader) : RlDecider {
++
++    class Aborted : Exception("abort")
++
++    override fun <T : INamed> choose(type: String, civInfo: Civilization, options: List<T>, teacher: T): T {
++        val recording = agentTypes.isEmpty()
++        if (!recording && type !in agentTypes) return teacher
++        val teacherIndex = options.indexOfFirst { it.name == teacher.name }
++        check(teacherIndex >= 0) { "scelta del maestro ${teacher.name} assente dalle opzioni ($type)" }
++        println((if (recording) "D " else "Q ") + describe(type, civInfo, options, teacherIndex))
++        if (recording) return teacher
++        System.out.flush()
++        val answer = reader.readLine() ?: throw Aborted()
++        if (!answer.startsWith("act ")) throw Aborted()
++        return options[answer.removePrefix("act ").trim().toInt()]
++    }
++
++    fun play(maxTurns: Int) {
++        UncivGame.Current.gameInfo = game
++        val civ = game.currentPlayerCiv
++        civ.rlDecider = this
++        try {
++            while (game.turns < maxTurns && game.victoryData == null
++                    && game.civilizations.none { it.isMajorCiv() && it.isDefeated() }) {
++                civ.playerType = PlayerType.AI
++                try { TurnManager(civ).automateTurn() } finally { civ.playerType = PlayerType.Human }
++                game.nextTurn()
++            }
++        } finally { civ.rlDecider = null }
++        val alive = game.civilizations.filter { it.isMajorCiv() && !it.isDefeated() }
++        val winner = game.victoryData?.winningCiv ?: alive.singleOrNull()?.civName ?: ""
++        val type = game.victoryData?.victoryType ?: if (winner.isEmpty()) "" else "Elimination"
++        val opponent = game.civilizations.first { it.isMajorCiv() && it != civ }
++        println("E {\"turn\":${game.turns},\"winner\":${quote(winner)},\"type\":${quote(type)},\"won\":${winner == civ.civName}," +
++            "\"me\":${ranking(civ)},\"opp\":${ranking(opponent)}}")
++    }
++
++    private fun describe(type: String, civ: Civilization, options: List<INamed>, teacher: Int): String {
++        val opponent = game.civilizations.first { it.isMajorCiv() && it != civ }
++        val known = civ.knows(opponent)
++        val income = civ.stats.statsForNextTurn
++        val perTurn = listOf(income.science, income.culture, income.gold, income.production, income.food, income.faith)
++        val culture = listOf(civ.policies.storedCulture, civ.policies.getCultureNeededForNextPolicy(), civ.policies.freePolicies)
++        return "{\"type\":${quote(type)},\"turn\":${game.turns},\"era\":${civ.getEraNumber()},\"cities\":${civ.cities.size}," +
++            "\"war\":${known && civ.isAtWarWith(opponent)},\"known\":$known," +
++            "\"me\":${ranking(civ)},\"opp\":${if (known) ranking(opponent) else "null"}," +
++            "\"income\":${perTurn.map { it.toInt() }},\"culture\":$culture," +
++            "\"techs\":${civ.tech.techsResearched.map { quote(it) }},\"policies\":${civ.policies.getAdoptedPolicies().map { quote(it) }}," +
++            "\"options\":${options.map { "[${quote(it.name)},${cost(civ, it)}]" }},\"teacher\":$teacher}"
++    }
++
++    /** Punteggio, popolazione, cibo, produzione, oro, territorio, forza, felicità, tecnologie, politiche (ordine di RankingType). */
++    private fun ranking(civ: Civilization) = RankingType.entries.map { civ.getStatForRanking(it) }.toString()
++
++    private fun cost(civ: Civilization, option: INamed) = if (option is Technology) civ.tech.costOfTech(option.name) else 0
++
++    companion object {
++        private fun quote(text: String) = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
++
++        /** Nomi, in ordine stabile, di tutto ciò che può comparire nelle decisioni. */
++        fun vocabulary(ruleset: Ruleset): String {
++            val techs = ruleset.technologies.values.map { "[${quote(it.name)},${it.column!!.columnNumber}]" }
++            val policies = ruleset.policies.values.map { p: Policy -> "[${quote(p.name)},${ruleset.eras[p.branch.era]!!.eraNumber}]" }
++            return "{\"techs\":$techs,\"policies\":$policies}"
++        }
++    }
++}
 diff --git a/gradle/wrapper/gradle-wrapper.properties b/gradle/wrapper/gradle-wrapper.properties
 index e2847c820046b34569292608a035c8ffc83be95a..ca025c83a7cc5e4f5eb7bc7a5ff8cae62df35ffb 100644
 --- a/gradle/wrapper/gradle-wrapper.properties

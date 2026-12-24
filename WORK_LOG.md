@@ -48,6 +48,12 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Velocità: 17,4 turni/s per processo con 4 processi, cioè ~1.000 partite/ora al massimo. Il limite ora è il calcolo del motore, non il JSON.
 - TODO: server in memoria con decisioni e azioni legali; registrazione delle decisioni dell'AI; riferimento su 80 mappe con vittorie attive.
 
+### Tappa A — tecnologie e politiche (in corso)
+- Motore: `RlDecider` (punto di decisione nell'automazione) e `RlSession` (partita in memoria, comandi `play` e `vocab`); JAR in `unciv/Unciv-decisions.jar`.
+- Python: `decision_game.py`, `game_pool.py`, `decision_policy.py`, `record_decisions.py`, `train_imitation.py`, `evaluate_decisions.py`, sezione config `decision:`, `tests/test_decisions.py`.
+- Misura su 8 partite: ~93 decisioni a partita (66 tecnologie, 25 politiche, 3 tecnologie gratuite).
+- TODO: registrare 600 partite, imitare, confrontare su 80 mappe col maestro, poi RL.
+
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
 

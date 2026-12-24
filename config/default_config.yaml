@@ -100,3 +100,28 @@ strategic:
     learning_rate: 0.0003
     gamma: 0.99
     ent_coef: 0.02
+
+
+# --- Agente completo (File 27): decisioni singole con partita in memoria ---
+decision:
+  jar_path: "unciv/Unciv-decisions.jar"
+  difficulty: "Prince"
+  opponent: "Rome"
+  max_turns: 500
+  timeout: 180                    # secondi massimi senza alcuna riga dal motore
+  workers: 4                      # JVM in parallelo (~0.6 GB ciascuna)
+  record_seeds_start: 1000000     # registrazione: mappe disgiunte da valutazione (1..) e RL
+  eval_seeds_start: 1
+  data_dir: "logs/decisions"      # partite registrate (non versionate)
+  save_dir: "models/checkpoints/decision"
+  net:
+    hidden: 256
+    embedding: 32
+  imitation:
+    epochs: 30
+    batch_size: 512
+    learning_rate: 0.001
+    weight_decay: 0.0001
+    value_weight: 0.5             # peso della stima di vittoria rispetto all'imitazione
+    validation_fraction: 0.15     # quota di PARTITE (non di decisioni) tenuta da parte
+    patience: 4
