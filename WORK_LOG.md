@@ -54,7 +54,8 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Misura su 8 partite: ~93 decisioni a partita (66 tecnologie, 25 politiche, 3 tecnologie gratuite).
 - Registrate 600 partite del maestro senza errori (318 vinte, 53%). Imitazione su 90 partite tenute da parte: accordo 86% politiche (caso 19%), 53% tecnologie (caso 26%), 70% tecnologie gratuite (caso 29%).
 - `train_decision_rl.py`: PPO a partire dall'imitazione, ricompensa = vittoria, freno KL verso il maestro; testato senza JVM (`tests/test_decision_rl.py`), non ancora lanciato su partite vere.
-- TODO: confronto imitazione/maestro su 80 mappe, poi RL.
+- Confronto su 80 mappe mai viste: imitazione 40 vinte, maestro 37 (differenza +3,7 punti, errore standard 7,2): alla pari entro il caso.
+- TODO: esito di 1 ora di RL e confronto RL/imitazione su 200 mappe.
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
