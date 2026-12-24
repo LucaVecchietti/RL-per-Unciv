@@ -80,14 +80,17 @@ strategic:
     score_share: 2.0              # peso del delta di quota punteggio tra due decisioni
     win: 1.0
     loss: -1.0
-  # Focus del motore (0..10, 5 = neutro). La prima strategia è la baseline "AI integrata".
+  # Chiavi: Focus del motore (0..10, 5 = neutro) | w.<categoria> = peso di costruzione (1 = neutro;
+  # Settler > 1 anticipa i coloni) | tech.<Nome_Tech> = obiettivi in ordine | war: 1 = dichiara guerra.
+  # La prima strategia è la baseline "AI integrata". Pesi moderati: quelli estremi perdono (Sessione 48).
   strategies:
     Neutra: {}
-    Espansione: {Expansion: 10, Production: 7, Happiness: 7}
-    Scienza: {Science: 10, Food: 7, DeclareWar: 1}
-    Oro: {Gold: 10, Commerce: 8}
-    Guerra: {Military: 9, Aggressive: 9, DeclareWar: 10, Production: 8}
-    Difesa: {Military: 9, Aggressive: 2, DeclareWar: 0}
+    Coloni: {w.Settler: 2, w.Worker: 1.3, Expansion: 8}
+    Esercito: {w.Military: 1.7, Military: 8}
+    Edifici: {w.Building: 1.4, w.Military: 0.8, Production: 6}
+    Scienza: {Science: 8, tech.Philosophy: 1, tech.Education: 1, tech.Scientific_Theory: 1}
+    Armi: {w.Military: 1.3, tech.Iron_Working: 1, tech.Machinery: 1, tech.Gunpowder: 1, tech.Rifling: 1}
+    Attacco: {war: 1, w.Military: 1.7, Aggressive: 9, DeclareWar: 9}
   ppo:
     total_timesteps: 30000
     n_envs: 5

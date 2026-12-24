@@ -1,6 +1,7 @@
 """Training PPO della modalità strategica: python train_strategic.py"""
 
 import argparse
+import time
 from collections import Counter, deque
 from pathlib import Path
 from typing import Callable, Optional
@@ -41,12 +42,25 @@ class OutcomeCallback(BaseCallback):
             self.logger.record(f"strategy/{name}", chosen[name] / sum(chosen.values()))
 
 
+class TimeLimitCallback(BaseCallback):
+    """Ferma il training dopo un certo numero di minuti (il modello viene comunque salvato)."""
+
+    def __init__(self, minutes: float) -> None:
+        super().__init__()
+        self._deadline = time.monotonic() + minutes * 60
+
+    def _on_step(self) -> bool:
+        """Restituisce False allo scadere del tempo."""
+        return time.monotonic() < self._deadline
+
+
 def make_env(config_path: str, rank: int) -> Callable[[], Monitor]:
     """Factory per SubprocVecEnv."""
     return lambda: Monitor(StrategicEnv(config_path, env_rank=rank, role="train"))
 
 
-def train(config_path: str, resume: Optional[str] = None, timesteps: Optional[int] = None) -> None:
+def train(config_path: str, resume: Optional[str] = None, timesteps: Optional[int] = None,
+          minutes: Optional[float] = None) -> None:
     """Avvia o riprende il training strategico."""
     with open(config_path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)["strategic"]
@@ -62,11 +76,13 @@ def train(config_path: str, resume: Optional[str] = None, timesteps: Optional[in
             model = PPO("MlpPolicy", env, n_steps=ppo["n_steps"], batch_size=ppo["batch_size"],
                         learning_rate=ppo["learning_rate"], gamma=ppo["gamma"], ent_coef=ppo["ent_coef"],
                         seed=0, verbose=1, tensorboard_log=cfg["log_dir"], device="cpu")
-        callbacks = CallbackList([
+        callback_list: list[BaseCallback] = [
             OutcomeCallback(list(cfg["strategies"])),
             CheckpointCallback(max(1, 2000 // ppo["n_envs"]), str(save_dir), "strategic"),
-        ])
-        model.learn(timesteps or ppo["total_timesteps"], callback=callbacks, reset_num_timesteps=not resume)
+        ]
+        if minutes:
+            callback_list.append(TimeLimitCallback(minutes))
+        model.learn(timesteps or ppo["total_timesteps"], callback=CallbackList(callback_list), reset_num_timesteps=not resume)
         model.save(save_dir / "strategic_final")
     finally:
         env.close()
@@ -77,5 +93,6 @@ if __name__ == "__main__":
     parser.add_argument("--config", default="config/default_config.yaml")
     parser.add_argument("--resume", default=None, help="checkpoint .zip da cui riprendere")
     parser.add_argument("--timesteps", type=int, default=None)
+    parser.add_argument("--minutes", type=float, default=None, help="durata massima del training")
     args = parser.parse_args()
-    train(args.config, args.resume, args.timesteps)
+    train(args.config, args.resume, args.timesteps, args.minutes)
