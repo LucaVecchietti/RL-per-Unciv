@@ -407,3 +407,49 @@ def test_advance_turn_protocol_error_not_retried(headless, tmp_path):
         with pytest.raises(RuntimeError):
             headless.advance_turn(save)
     assert popen.call_count == 1
+
+
+def test_auto_turns_command_format(headless, tmp_path):
+    """auto_turns serializza la strategia come Focus=valore separati da virgola."""
+    save = tmp_path / "game.json"
+    save.write_text("{}")
+    proc = _make_popen_mock(["ok 10", "ok 20"])
+    with patch("subprocess.Popen", return_value=proc):
+        headless.auto_turns(save, 10, {"Science": 9, "DeclareWar": 0})
+        headless.auto_turns(save, 10, {})
+    sent = [c.args[0] for c in proc.stdin.write.call_args_list]
+    assert sent[0] == f"autoturn {save.as_posix()} 10 Science=9.0,DeclareWar=0.0\n"
+    assert sent[1] == f"autoturn {save.as_posix()} 10\n"
+
+
+def test_new_duel_command(headless, tmp_path):
+    """new_duel crea la cartella dei save e invia il comando newgame."""
+    save = tmp_path / "new" / "game.json"
+    proc = _make_popen_mock(["ok 0"])
+    with patch("subprocess.Popen", return_value=proc):
+        headless.new_duel(save, "Prince", 42, "Rome")
+    assert proc.stdin.write.call_args.args[0] == f"newgame {save.as_posix()} Prince 42 Rome\n"
+
+
+def test_noisy_stderr_does_not_block(tmp_path):
+    """Causa del crash della Run #29: stderr mai letto → pipe piena → server bloccato."""
+    import sys
+    script = tmp_path / "fake_server.py"
+    script.write_text(
+        "import sys\nprint('READY', flush=True)\n"
+        "for line in sys.stdin:\n"
+        "    if line.startswith('quit'): break\n"
+        "    sys.stderr.write('log del motore\\n' * 100000); sys.stderr.flush()\n"
+        "    print('ok 1', flush=True)\n"
+    )
+    jar = tmp_path / "Unciv.jar"
+    jar.write_bytes(b"x")
+    save = tmp_path / "game.json"
+    save.write_text("{}")
+    server = UncivHeadless(jar_path=str(jar), timeout=4)
+    real_popen = subprocess.Popen
+    with patch("subprocess.Popen", side_effect=lambda _args, **kw: real_popen([sys.executable, str(script)], **kw)):
+        server.advance_turn(save)
+        server.advance_turn(save)
+    server.close()
+    assert server.restart_count == 0

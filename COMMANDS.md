@@ -81,6 +81,22 @@ tensorboard --logdir logs
 
 ---
 
+## Modalità strategica
+
+```powershell
+# Pagina locale per seguire le partite → http://localhost:8050
+.venv\Scripts\python dashboard.py
+
+# Riferimento: AI integrata con strategia neutra
+.venv\Scripts\python evaluate_strategic.py --strategy Neutra --games 40
+
+# Training e valutazione dell'agente (stesse mappe del riferimento)
+.venv\Scripts\python train_strategic.py
+.venv\Scripts\python evaluate_strategic.py --model models/checkpoints/strategic/strategic_final.zip --games 40
+```
+
+---
+
 ## Diagnostica masking (Fase 2.1)
 
 ```powershell

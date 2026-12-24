@@ -3,6 +3,7 @@ import subprocess
 import shutil
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Optional
 
@@ -42,6 +43,8 @@ class UncivHeadless:
         self.java_path = java_path
         self._process: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
+        # Ultime righe di stderr della JVM (diagnostica)
+        self._stderr_tail: deque[str] = deque(maxlen=50)
         # Numero di riavvii della JVM forzati da un advance fallito (diagnostica)
         self.restart_count: int = 0
         self._validate_jar()
@@ -102,6 +105,19 @@ class UncivHeadless:
                 return stripped
             # riga di log del JVM → ignora e continua a leggere
 
+    def _drain_stderr(self, stream) -> None:
+        """
+        Legge stderr finché il processo vive, conservando solo le ultime righe.
+
+        Senza lettore la pipe si riempie e la JVM si blocca sul log successivo:
+        era la causa dei timeout su advance (crash Run #29).
+        """
+        try:
+            for line in stream:
+                self._stderr_tail.append(line)
+        except (OSError, ValueError):
+            pass  # stream chiuso alla terminazione del processo
+
     def _ensure_running(self) -> None:
         """Start persistent JVM server process if not running or dead."""
         if self._process is not None and self._process.poll() is None:
@@ -113,8 +129,11 @@ class UncivHeadless:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            errors="replace",
             bufsize=1,
         )
+        self._stderr_tail.clear()
+        threading.Thread(target=self._drain_stderr, args=(self._process.stderr,), daemon=True).start()
         # JVM may print log lines to stdout before "READY" — skip them
         deadline = time.monotonic() + self.timeout
         while True:
@@ -126,13 +145,8 @@ class UncivHeadless:
                 break
             if line.strip() == "READY":
                 return
-        stderr_snippet = ""
-        try:
-            self._process.terminate()
-            stderr_snippet = self._process.stderr.read(500)
-        except Exception:
-            pass
-        self._process = None
+        self._terminate_process()
+        stderr_snippet = "".join(self._stderr_tail)[-500:]
         raise RuntimeError(
             f"JVM server non pronto: READY non ricevuto entro {self.timeout}s\n"
             f"stderr: {stderr_snippet}"
@@ -158,16 +172,47 @@ class UncivHeadless:
         if not save_path.exists():
             raise FileNotFoundError(f"Save file non trovato: {save_path}")
 
+        self._run_turn_command(save_path, f"advance {save_path.as_posix()}")
+
+    def auto_turns(self, save_path: Path, n_turns: int, strategy: Optional[dict[str, float]] = None) -> None:
+        """
+        Fa giocare al motore `n_turns` turni della civ umana, seguendo una strategia.
+
+        Args:
+            save_path: file di salvataggio da aggiornare in-place.
+            n_turns: turni da giocare (il server si ferma prima se la partita finisce).
+            strategy: focus del motore (PersonalityValue → 0..10); assenti = 5 (neutro).
+        """
+        save_path = Path(save_path)
+        if not save_path.exists():
+            raise FileNotFoundError(f"Save file non trovato: {save_path}")
+        command = f"autoturn {save_path.as_posix()} {int(n_turns)}"
+        if strategy:
+            command += " " + ",".join(f"{k}={float(v)}" for k, v in strategy.items())
+        self._run_turn_command(save_path, command)
+
+    def new_duel(self, save_path: Path, difficulty: str, seed: int, opponent: str) -> None:
+        """Genera un duello India vs `opponent` (AI) su una mappa determinata da `seed`."""
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        if not save_path.exists():
+            save_path.write_text("", encoding="utf-8")
+        self._run_turn_command(
+            save_path, f"newgame {save_path.as_posix()} {difficulty} {int(seed)} {opponent}"
+        )
+
+    def _run_turn_command(self, save_path: Path, command: str) -> None:
+        """Esegue un comando lento (risposta "ok <turn>") con un solo retry se la JVM muore."""
         with self._lock:
             snapshot = save_path.read_bytes()
             try:
-                response = self._request_advance(save_path)
+                response = self._request(command)
             except (TimeoutError, OSError) as first:
                 logger.warning("advance fallito (%s): riavvio JVM e ritento", first)
                 self._restore_after_failure(save_path, snapshot)
                 self.restart_count += 1
                 try:
-                    response = self._request_advance(save_path)
+                    response = self._request(command)
                 except (TimeoutError, OSError, RuntimeError) as second:
                     self._restore_after_failure(save_path, snapshot)
                     raise TimeoutError(
@@ -178,10 +223,10 @@ class UncivHeadless:
             if not response.startswith("ok "):
                 raise RuntimeError(f"Risposta JVM inattesa: {response!r}")
 
-    def _request_advance(self, save_path: Path) -> str:
-        """Invia un singolo comando advance e restituisce la risposta grezza."""
+    def _request(self, command: str) -> str:
+        """Invia un singolo comando lento e restituisce la risposta grezza."""
         self._ensure_running()
-        self._process.stdin.write(f"advance {save_path.as_posix()}\n")
+        self._process.stdin.write(command + "\n")
         self._process.stdin.flush()
         return self._read_protocol_response()
 

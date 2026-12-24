@@ -21,8 +21,17 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **`training.vec_env: subproc`**: un processo per ambiente.
 
 ### Diagnosi crash Run #29
-- NON riprodotto: ~7.700 step casuali su 4 env e 334-400 turni su ognuno dei 4 save della run. Causa non identificata; il retry la rende non fatale.
-- Escluso il buffer stderr pieno (582 byte in 400 turni). `buildroad` quasi certamente estraneo: la Run #29 non ha metriche strade, quindi precede il File 24.
+- **Causa trovata**: `stderr=PIPE` senza lettore. Il motore logga su stderr (es. `MapPathing.getConnection`, `Tile.clearAllPathfindingCaches`); a pipe piena la JVM si blocca nella write e `advance` va in timeout. Confermato con `jstack` su JVM bloccate durante i duelli strategici.
+- **Fix**: thread che legge stderr e ne conserva le ultime 50 righe + test `test_noisy_stderr_does_not_block`. Il retry resta come rete di sicurezza.
+- Una prima prova aveva escluso per errore questa causa: il solo `advance` sui save della run produce pochissimi log (582 byte in 400 turni).
+- `buildroad` quasi certamente estraneo: la Run #29 non ha metriche strade, quindi precede il File 24.
+
+### Modalità strategica (nuova, affiancata a quella esistente)
+- Misura: al turno 155 sulla stessa mappa l'agente RL ha 18 tech / 25 pop, l'AI del motore 45 / 52. Perciò: l'RL sceglie la strategia ogni 10 turni, il motore muove unità e città.
+- **Nuovo traguardo**: a Prince, vincere più spesso dell'AI integrata con strategia neutra (a Chieftain vince già da sola, 2 duelli su 2).
+- Fork (gitignored): comandi `newgame` e `autoturn`, `Civilization.personalityOverride`, `rlConstructionWeights`, obiettivi tech e dichiarazione di guerra. Build: `JAVA_HOME` = JDK 21 (Gradle 8.14 non gira su JDK 25), `gradlew desktop:dist`. JAR separato: `unciv/Unciv-strategic.jar`.
+- Creati: `src/envs/strategic_env.py`, `train_strategic.py`, `evaluate_strategic.py`, `dashboard.py`, `src/dashboard/index.html`, relativi test; sezione `strategic:` nel config.
+- **Risultato negativo**: la sola "personalità" del motore non ha effetto misurabile. Su 40 mappe la quota popolazione è 0.45 (difesa) contro 0.42 e 0.50 (due prove neutre identiche). Servono leve dirette.
 
 ### Test
 - [x] suite completa verde (193) + training reale di 8.192 step con 4 processi completato

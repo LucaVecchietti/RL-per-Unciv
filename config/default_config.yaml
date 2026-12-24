@@ -62,3 +62,37 @@ reward:
   city_connected_to_capital: 4.0
   # Denso piccolo: piccolo gradiente per ogni road posata (bootstrap Worker). Sopprimibile a 0.0.
   road_built: 0.3
+
+
+# --- Modalità strategica (Sessione 48): l'RL sceglie la strategia, il motore muove unità e città ---
+strategic:
+  jar_path: "unciv/Unciv-strategic.jar"   # fork con i comandi newgame/autoturn
+  difficulty: "Prince"
+  opponent: "Rome"
+  max_turns: 300
+  decision_turns: 10              # turni giocati dal motore per ogni decisione
+  train_seeds: [100000, 999999]   # mappe di training: disgiunte da quelle di valutazione
+  eval_seeds_start: 1             # valutazione su mappe consecutive a partire da questa
+  live_dir: "logs/live"           # stato letto dalla dashboard
+  save_dir: "models/checkpoints/strategic"
+  log_dir: "logs/strategic"
+  reward:
+    score_share: 2.0              # peso del delta di quota punteggio tra due decisioni
+    win: 1.0
+    loss: -1.0
+  # Focus del motore (0..10, 5 = neutro). La prima strategia è la baseline "AI integrata".
+  strategies:
+    Neutra: {}
+    Espansione: {Expansion: 10, Production: 7, Happiness: 7}
+    Scienza: {Science: 10, Food: 7, DeclareWar: 1}
+    Oro: {Gold: 10, Commerce: 8}
+    Guerra: {Military: 9, Aggressive: 9, DeclareWar: 10, Production: 8}
+    Difesa: {Military: 9, Aggressive: 2, DeclareWar: 0}
+  ppo:
+    total_timesteps: 30000
+    n_envs: 5
+    n_steps: 128
+    batch_size: 64
+    learning_rate: 0.0003
+    gamma: 0.99
+    ent_coef: 0.02
