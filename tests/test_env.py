@@ -627,3 +627,28 @@ def test_build_road_action_calls_headless(env):
     # Argomenti posizionali attesi: (save_path, unit.id).
     assert args[0] == env.save_path
     assert args[1] == worker.id
+
+
+# --- Sessione 48 — BUILD_ROAD non deve trapelare nella fase città --------------
+
+
+def test_build_road_masked_in_city_step(env):
+    """BUILD_ROAD è un'azione-unità: in fase città deve essere sempre mascherata."""
+    state = _mock_state()
+    env._step_type = "city"
+    env._current_state = state
+    env._pending_cities = list(state.cities)
+    env._city_rotation_index = 0
+    assert not env.action_masks()[env._build_road_idx]
+
+
+@pytest.mark.parametrize("name", ["BUILD_ROAD", "Improve", "FoundCity", "MOVE_2"])
+def test_apply_action_ignores_non_construction(env, name):
+    """Un'azione-unità non deve mai finire nella coda di costruzione della città."""
+    import json
+    env.save_path.parent.mkdir(parents=True, exist_ok=True)
+    save = {"civilizations": [{"civName": "India", "cities": [
+        {"cityConstructions": {"constructionQueue": ["Monument"]}}]}]}
+    env.save_path.write_text(json.dumps(save))
+    env._apply_action(_get_idx(env, name), 0)
+    assert json.loads(env.save_path.read_text()) == save

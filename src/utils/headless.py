@@ -1,9 +1,12 @@
+import logging
 import subprocess
 import shutil
 import threading
 import time
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 
 class UncivHeadless:
@@ -39,6 +42,8 @@ class UncivHeadless:
         self.java_path = java_path
         self._process: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
+        # Numero di riavvii della JVM forzati da un advance fallito (diagnostica)
+        self.restart_count: int = 0
         self._validate_jar()
 
     def _validate_jar(self) -> None:
@@ -66,9 +71,10 @@ class UncivHeadless:
     _RESPONSE_PREFIXES = ("ok ", "error", "moved ", "illegal", "legal", "founded ", "improving ")
 
     def _terminate_process(self) -> None:
-        """Termina il processo JVM e azzera il riferimento."""
+        """Termina il processo JVM, ne attende l'uscita e azzera il riferimento."""
         try:
             self._process.terminate()
+            self._process.wait(timeout=5)
         except Exception:
             pass
         self._process = None
@@ -136,12 +142,16 @@ class UncivHeadless:
         """
         Advance one game turn via the persistent JVM server process.
 
+        Se la JVM muore o si blocca, ripristina il save originale (potrebbe essere
+        stato scritto a metà), riavvia il processo e ritenta una sola volta.
+        Una risposta "error" del server è deterministica e non viene ritentata.
+
         Args:
             save_path: Path to the JSON save file to update in-place.
 
         Raises:
             FileNotFoundError: If save_path doesn't exist.
-            TimeoutError: If JVM server doesn't respond within self.timeout seconds.
+            TimeoutError: If JVM server dies or doesn't respond, twice in a row.
             RuntimeError: If JVM server reports an error or returns unexpected response.
         """
         save_path = Path(save_path)
@@ -149,16 +159,43 @@ class UncivHeadless:
             raise FileNotFoundError(f"Save file non trovato: {save_path}")
 
         with self._lock:
-            self._ensure_running()
-
-            self._process.stdin.write(f"advance {save_path.as_posix()}\n")
-            self._process.stdin.flush()
-
-            response = self._read_protocol_response()
+            snapshot = save_path.read_bytes()
+            try:
+                response = self._request_advance(save_path)
+            except (TimeoutError, OSError) as first:
+                logger.warning("advance fallito (%s): riavvio JVM e ritento", first)
+                self._restore_after_failure(save_path, snapshot)
+                self.restart_count += 1
+                try:
+                    response = self._request_advance(save_path)
+                except (TimeoutError, OSError, RuntimeError) as second:
+                    self._restore_after_failure(save_path, snapshot)
+                    raise TimeoutError(
+                        f"advance fallito anche dopo il riavvio della JVM: {second}"
+                    ) from second
             if response.startswith("error"):
                 raise RuntimeError(f"Unciv headless errore: {response}")
             if not response.startswith("ok "):
                 raise RuntimeError(f"Risposta JVM inattesa: {response!r}")
+
+    def _request_advance(self, save_path: Path) -> str:
+        """Invia un singolo comando advance e restituisce la risposta grezza."""
+        self._ensure_running()
+        self._process.stdin.write(f"advance {save_path.as_posix()}\n")
+        self._process.stdin.flush()
+        return self._read_protocol_response()
+
+    def _restore_after_failure(self, save_path: Path, snapshot: bytes) -> None:
+        """Uccide la JVM (attendendone l'uscita) e ripristina il save precedente all'advance."""
+        process = self._process
+        self._process = None
+        if process is not None:
+            try:
+                process.kill()
+                process.wait(timeout=5)
+            except Exception:
+                pass
+        save_path.write_bytes(snapshot)
 
     def _send_command(self, command: str) -> str:
         """Invia un comando al server JVM persistente e restituisce la risposta (stripped)."""

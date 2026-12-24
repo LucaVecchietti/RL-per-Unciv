@@ -5,6 +5,30 @@
 
 ---
 
+## [2026-12-24] — Sessione 48 — Stabilità del training
+
+### Traguardo del progetto (deciso con l'utente)
+Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-play, diplomazia, partite online contro umani.
+
+### File modificati
+- `src/envs/unciv_env.py`, `src/utils/headless.py`, `train.py`, `config/default_config.yaml` (modificati)
+- `tests/test_env.py`, `tests/test_headless.py`, `tests/test_training.py` (modificati — 9 nuovi casi)
+
+### Cosa è stato fatto
+- **Bug `BUILD_ROAD`**: era valida anche in fase città e scriveva `constructionQueue=["BUILD_ROAD"]`, svuotando la coda. Ora in fase città passano solo edifici e unità (per nome).
+- **Retry su `advance`**: se la JVM muore o si blocca → kill, ripristino del save, riavvio e un solo nuovo tentativo. Le risposte `error` non vengono ritentate.
+- **`gamma` 0.99 → 0.999**: un turno vale ~15 step, prima l'orizzonte era di 6-7 turni.
+- **`training.vec_env: subproc`**: un processo per ambiente.
+
+### Diagnosi crash Run #29
+- NON riprodotto: ~7.700 step casuali su 4 env e 334-400 turni su ognuno dei 4 save della run. Causa non identificata; il retry la rende non fatale.
+- Escluso il buffer stderr pieno (582 byte in 400 turni). `buildroad` quasi certamente estraneo: la Run #29 non ha metriche strade, quindi precede il File 24.
+
+### Test
+- [x] suite completa verde (193) + training reale di 8.192 step con 4 processi completato
+
+---
+
 ## [2026-06-01] — Sessione 47 — Implementazione File 24 (buildroad + reward rete commerciale)
 
 ### Obiettivo sessione

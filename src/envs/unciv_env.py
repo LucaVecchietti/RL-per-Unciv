@@ -302,7 +302,8 @@ class UncivEnv(gym.Env):
                 if name is None:
                     # skip — decisione differita al post-process (Fix #3)
                     continue
-                if name == "FoundCity" or name == "Improve" or name.startswith("MOVE_"):
+                if name not in self._building_names and name not in self._unit_names:
+                    # azioni-unità (MOVE_*, FoundCity, Improve, BUILD_ROAD): mai in fase città
                     mask[i] = False
                     continue
                 req = self._prereq_map.get(name)
@@ -410,9 +411,9 @@ class UncivEnv(gym.Env):
         self.headless.start_new_game(self.template_path, self.save_path)
 
     def _apply_action(self, action: int, city_index: int = 0) -> None:
-        """Scrive la costruzione scelta nella città `city_index`. No-op per skip, MOVE_* e FoundCity."""
+        """Scrive la costruzione scelta nella città `city_index`. No-op per skip e azioni-unità."""
         name = self.ACTION_MAP.get(action)
-        if name is None or name == "FoundCity" or name.startswith("MOVE_"):
+        if name not in self._building_names and name not in self._unit_names:
             return
 
         try:

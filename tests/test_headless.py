@@ -365,3 +365,45 @@ def test_build_road_skips_log_noise(headless, tmp_path):
     assert result["success"] is True
     assert result["improvement"] == "Road"
     assert result["turns"] == 5
+
+
+# --- Sessione 48 — riavvio JVM e singolo retry su advance_turn -----------------
+
+
+def test_advance_turn_retries_once_after_jvm_death(headless, tmp_path):
+    """JVM morta (EOF) durante advance → riavvio, save ripristinato, retry riuscito."""
+    save = tmp_path / "game.json"
+    save.write_text('{"turns": 2}')
+    dead = _make_popen_mock([])  # READY, poi EOF
+    dead.stdin.write.side_effect = lambda _cmd: save.write_text('{"tur')  # scrittura troncata
+    seen: list[str] = []
+    alive = _make_popen_mock(["ok 3"])
+    alive.stdin.write.side_effect = lambda _cmd: seen.append(save.read_text())
+
+    with patch("subprocess.Popen", side_effect=[dead, alive]) as popen:
+        headless.advance_turn(save)
+
+    assert popen.call_count == 2
+    assert seen == ['{"turns": 2}']
+    assert headless.restart_count == 1
+
+
+def test_advance_turn_raises_after_second_failure(headless, tmp_path):
+    """Due fallimenti consecutivi → TimeoutError e save originale intatto."""
+    save = tmp_path / "game.json"
+    save.write_text('{"turns": 2}')
+    with patch("subprocess.Popen", side_effect=[_make_popen_mock([]), _make_popen_mock([])]) as popen:
+        with pytest.raises(TimeoutError):
+            headless.advance_turn(save)
+    assert popen.call_count == 2
+    assert save.read_text() == '{"turns": 2}'
+
+
+def test_advance_turn_protocol_error_not_retried(headless, tmp_path):
+    """Una risposta 'error' è deterministica: nessun retry."""
+    save = tmp_path / "game.json"
+    save.write_text('{"turns": 2}')
+    with patch("subprocess.Popen", side_effect=[_make_popen_mock(["error boom"])]) as popen:
+        with pytest.raises(RuntimeError):
+            headless.advance_turn(save)
+    assert popen.call_count == 1

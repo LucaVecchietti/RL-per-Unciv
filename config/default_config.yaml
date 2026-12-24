@@ -1,11 +1,12 @@
 training:
   total_timesteps: 500_000
   n_envs: 4                  # Ambienti paralleli
+  vec_env: "subproc"         # subproc = un processo per env (parallelo) | dummy = sequenziale
   learning_rate: 0.0003
   n_steps: 1024              # Passi per update PPO (ridotto per Fase 1.5)
   batch_size: 64
   n_epochs: 10
-  gamma: 0.99                # Discount factor
+  gamma: 0.999               # Discount factor — un turno vale ~15 step: 0.99 guardava solo 6-7 turni avanti
   clip_range: 0.2
   ent_coef: 0.01             # Entropia — aumentare a 0.05 se policy collassa
 

@@ -4,7 +4,7 @@ from pathlib import Path
 from sb3_contrib import MaskablePPO
 from sb3_contrib.common.wrappers import ActionMasker
 from sb3_contrib.common.maskable.callbacks import MaskableEvalCallback
-from stable_baselines3.common.vec_env import DummyVecEnv
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecEnv
 from stable_baselines3.common.callbacks import CheckpointCallback, CallbackList
 from stable_baselines3.common.monitor import Monitor
 from src.envs.unciv_env import UncivEnv
@@ -30,6 +30,23 @@ def make_env(config_path: str, rank: int = 0):
     return _init
 
 
+def make_vec_env(config_path: str, n_envs: int, kind: str) -> VecEnv:
+    """
+    Crea gli ambienti di training paralleli.
+
+    Args:
+        config_path: Path al file YAML di configurazione.
+        n_envs: Numero di ambienti (rank 0..n_envs-1).
+        kind: "subproc" (un processo Python per env) oppure "dummy" (sequenziale).
+    """
+    factories = [make_env(config_path, rank=i) for i in range(n_envs)]
+    if kind == "subproc":
+        return SubprocVecEnv(factories, start_method="spawn")
+    if kind == "dummy":
+        return DummyVecEnv(factories)
+    raise ValueError(f"training.vec_env non valido: {kind!r} (atteso 'subproc' o 'dummy')")
+
+
 def train(config_path: str = "config/default_config.yaml", resume: str = None) -> None:
     """
     Avvia o riprende il training MaskablePPO (Fase 2.1+).
@@ -48,7 +65,7 @@ def train(config_path: str = "config/default_config.yaml", resume: str = None) -
     Path(paths["log_dir"]).mkdir(parents=True, exist_ok=True)
 
     n_envs = tc["n_envs"]
-    env = DummyVecEnv([make_env(config_path, rank=i) for i in range(n_envs)])
+    env = make_vec_env(config_path, n_envs, tc.get("vec_env", "dummy"))
     eval_env = DummyVecEnv([make_env(config_path, rank=n_envs)])
 
     checkpoint_cb = CheckpointCallback(

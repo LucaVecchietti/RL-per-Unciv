@@ -48,3 +48,16 @@ def test_train_module_imports():
 def test_evaluate_module_imports():
     import evaluate
     assert hasattr(evaluate, "evaluate")
+
+
+def test_make_vec_env_selects_class(tmp_path):
+    """vec_env da config: 'dummy' → DummyVecEnv, 'subproc' → SubprocVecEnv, altro → errore."""
+    from unittest.mock import patch
+    import train
+    with patch.object(train, "DummyVecEnv") as dummy, patch.object(train, "SubprocVecEnv") as sub:
+        train.make_vec_env("cfg.yaml", 3, "dummy")
+        assert len(dummy.call_args[0][0]) == 3 and not sub.called
+        train.make_vec_env("cfg.yaml", 4, "subproc")
+        assert len(sub.call_args[0][0]) == 4
+    with pytest.raises(ValueError):
+        train.make_vec_env("cfg.yaml", 1, "boh")
