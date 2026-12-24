@@ -3,6 +3,7 @@ Valutazione su mappe fisse, mai viste in training.
 
   python evaluate_strategic.py --strategy Neutra --games 40     # baseline: AI integrata
   python evaluate_strategic.py --model models/checkpoints/strategic/strategic_final.zip --games 40
+  python evaluate_strategic.py --strategy Neutra --watch 0.7    # un turno alla volta, da guardare nella dashboard
 """
 
 import argparse
@@ -18,13 +19,13 @@ from src.envs.strategic_env import StrategicEnv
 
 
 def play(config_path: str, worker: int, seeds: list[int], role: str,
-         model_path: Optional[str], strategy: Optional[str]) -> list[dict]:
+         model_path: Optional[str], strategy: Optional[str], watch: Optional[float] = None) -> list[dict]:
     """Gioca una partita per seed con un modello oppure con una strategia fissa."""
     model = None
     if model_path:
         from stable_baselines3 import PPO
         model = PPO.load(model_path, device="cpu")
-    env = StrategicEnv(config_path, env_rank=worker, role=role)
+    env = StrategicEnv(config_path, env_rank=worker, role=role, watch_delay=watch)
     results = []
     try:
         for seed in seeds:
@@ -52,6 +53,8 @@ if __name__ == "__main__":
     group.add_argument("--strategy")
     parser.add_argument("--games", type=int, default=40)
     parser.add_argument("--workers", type=int, default=5)
+    parser.add_argument("--watch", type=float, default=None, metavar="SECONDI",
+                        help="gioca una partita alla volta, un turno ogni SECONDI; non salva risultati")
     args = parser.parse_args()
     with open(args.config, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)["strategic"]
@@ -59,6 +62,9 @@ if __name__ == "__main__":
         parser.error(f"strategia sconosciuta: {args.strategy} (disponibili: {', '.join(cfg['strategies'])})")
     label = "eval" if args.model else "baseline" if args.strategy == next(iter(cfg["strategies"])) else args.strategy
     all_seeds = [cfg["eval_seeds_start"] + i for i in range(args.games)]
+    if args.watch is not None:
+        play(args.config, 0, all_seeds, "watch", args.model, args.strategy, args.watch)
+        raise SystemExit
     with ProcessPoolExecutor(args.workers) as pool:
         futures = [pool.submit(play, args.config, w, all_seeds[w::args.workers], label, args.model, args.strategy)
                    for w in range(args.workers)]

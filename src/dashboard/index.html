@@ -14,12 +14,14 @@ th,td{text-align:left;padding:6px 10px 6px 0;border-bottom:1px solid var(--grid)
 .key{display:inline-block;width:16px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
 .legend{display:flex;gap:18px;color:var(--ink2);margin-bottom:6px}.plot{position:relative}svg{display:block;width:100%}
 svg text{fill:var(--ink2);font-size:12px}.tip{position:absolute;top:0;pointer-events:none;background:var(--surface);border:1px solid var(--grid);border-radius:6px;padding:6px 9px;font-size:13px;box-shadow:0 2px 8px #0003;white-space:nowrap}
-.tip b{font-size:14px}.empty{color:var(--ink2)}
+.tip b{font-size:14px}#mlegend{flex-wrap:wrap}.sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}#map svg{max-height:640px}#map .city{fill:var(--ink);font-size:.95px;font-weight:600;paint-order:stroke;stroke:var(--surface);stroke-width:.25px}
+.empty{color:var(--ink2)}
 </style></head><body><main>
 <header><h1>Unciv RL</h1><span id="status">In attesa dei dati…</span></header>
 <div class="filters"><label>Partita <select id="game"></select></label><label>Grafico <select id="metric">
 <option value="score">Punteggio</option><option value="population">Popolazione</option><option value="techs">Tecnologie</option><option value="cities">Città</option><option value="production">Produzione</option><option value="force">Forza militare</option><option value="gold">Oro</option><option value="happiness">Felicità</option></select></label></div>
 <section><h2 id="gtitle">Partita</h2><div class="scroll"><table id="now"></table></div></section>
+<section><h2>Mappa</h2><div class="legend" id="mlegend"></div><div class="plot" id="map"></div></section>
 <section><h2 id="ctitle"></h2><div class="legend" id="legend"></div><div class="plot" id="chart"></div></section>
 <section><h2>Strategia scelta a ogni decisione</h2><div class="plot" id="gantt"></div></section>
 <section><h2>Risultati</h2><div class="scroll"><table id="summary"></table></div></section>
@@ -28,7 +30,7 @@ svg text{fill:var(--ink2);font-size:12px}.tip{position:absolute;top:0;pointer-ev
 </main><script>
 const $=id=>document.getElementById(id),NS="http://www.w3.org/2000/svg";let data=null;
 const L={score:"Punteggio",population:"Popolazione",techs:"Tecnologie",cities:"Città",production:"Produzione",force:"Forza militare",gold:"Oro",happiness:"Felicità"};
-const OUT={win:"✔ Vittoria",loss:"✖ Sconfitta",ahead:"Avanti ai punti",behind:"Dietro ai punti"},ROLE={train:"Training",eval:"Agente (valutazione)",baseline:"AI integrata (neutra)"};
+const OUT={win:"✔ Vittoria",loss:"✖ Sconfitta",ahead:"Avanti ai punti",behind:"Dietro ai punti"},ROLE={train:"Training",eval:"Agente (valutazione)",baseline:"AI integrata (neutra)",watch:"Partita da guardare"};
 const role=r=>ROLE[r]||r,num=v=>Number(v).toLocaleString("it-IT"),pct=v=>v==null?"–":Math.round(v*100)+"%";
 function el(p,t,a={},txt){const e=p.namespaceURI===NS||t==="svg"?document.createElementNS(NS,t):document.createElement(t);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;p.append(e);return e}
 function table(t,head,rows){t.replaceChildren();const h=el(el(t,"thead"),"tr");head.forEach(x=>el(h,"th",{scope:"col"},x));const b=el(t,"tbody");rows.forEach(r=>{const tr=el(b,"tr");r.forEach(c=>el(tr,"td",{},c))})}
@@ -43,6 +45,17 @@ function chart(box,xs,series,{xmax,fmt=num,xname,ymin,ymax}){
  const cross=el(s,"line",{y1:t,y2:H-b,stroke:"var(--ink2)",visibility:"hidden"}),tip=el(box,"div",{class:"tip",hidden:""});
  s.onpointermove=e=>{const x=(e.clientX-s.getBoundingClientRect().left)*W/s.getBoundingClientRect().width;let i=0;xs.forEach((v,k)=>{if(Math.abs(X(v)-x)<Math.abs(X(xs[i])-x))i=k});cross.setAttribute("x1",X(xs[i]));cross.setAttribute("x2",X(xs[i]));cross.setAttribute("visibility","visible");tip.hidden=false;tip.replaceChildren();el(tip,"div",{},xname+" "+num(xs[i]));series.forEach(q=>{const d=el(tip,"div");el(d,"span",{class:"key",style:"background:"+q.c});el(d,"b",{},fmt(q.v[i]));d.append(" "+q.n)});const px=X(xs[i])/W*box.clientWidth;tip.style.left=(px>box.clientWidth/2?px-tip.offsetWidth-10:px+10)+"px"};
  s.onpointerleave=()=>{tip.hidden=true;cross.setAttribute("visibility","hidden")}}
+const TER={Ocean:["Oceano","#7f9fb8"],Coast:["Costa","#a9c6d6"],Lakes:["Lago","#a9c6d6"],Grassland:["Prateria","#a8bd8c"],Plains:["Pianura","#cfc48f"],Desert:["Deserto","#e6d9b0"],Tundra:["Tundra","#b9b5a6"],Snow:["Neve","#eceff0"],Mountain:["Montagna","#77716c"],Hill:["Collina","#b39c72"],Forest:["Foresta","#6f8f64"],Jungle:["Giungla","#5f8a6d"]};
+const OWN=["var(--ink2)","var(--me)","var(--opp)"];
+function drawMap(box,g){box.replaceChildren();$("mlegend").replaceChildren();const m=g.map;if(!m||!m.tiles.length){el(box,"div",{class:"empty"},"Mappa non disponibile.");return}
+ const P=(x,y)=>[1.5*(y-x),-Math.sqrt(3)/2*(x+y)],pts=m.tiles.map(t=>P(t[0],t[1])),xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x0=Math.min(...xs)-1.2,y0=Math.min(...ys)-1.2,w=Math.max(...xs)+1.2-x0,h=Math.max(...ys)+1.6-y0;
+ const s=el(box,"svg",{viewBox:`${x0} ${y0} ${w} ${h}`,role:"img","aria-label":"Mappa della partita"}),hex=(cx,cy,r)=>[0,1,2,3,4,5].map(i=>(cx+r*Math.cos(i*Math.PI/3)).toFixed(2)+","+(cy+r*Math.sin(i*Math.PI/3)).toFixed(2)).join(" "),who=o=>["nessuno","noi",g.opponent][o];
+ const units=[];m.tiles.forEach((t,i)=>{const [cx,cy]=pts[i],[name,color]=TER[t[2]]||[t[2],"#999"];const p=el(s,"polygon",{points:hex(cx,cy,.98),fill:color});if(t[3])el(s,"polygon",{points:hex(cx,cy,.86),fill:OWN[t[3]],"fill-opacity":.28,stroke:OWN[t[3]],"stroke-width":.14,"pointer-events":"none"});
+ el(p,"title",{},name+(t[3]?" · territorio: "+who(t[3]):"")+(t[4]?" · "+t[4]+" ("+who(t[5])+")":"")+(t[6]?" · "+t[6]+" ("+who(t[7])+")":""));if(t[4])units.push([cx,cy,t[5],1]);if(t[6])units.push([cx,cy,t[7],0])});
+ m.cities.forEach(c=>{const [cx,cy]=P(c[0],c[1]);el(s,"polygon",{points:hex(cx,cy,.62),fill:OWN[c[4]],stroke:"var(--surface)","stroke-width":.14,"pointer-events":"none"})});
+ units.forEach(([cx,cy,o,mil])=>mil?el(s,"circle",{cx:cx-.42,cy:cy+.4,r:.3,fill:OWN[o],stroke:"#fff","stroke-width":.1,"pointer-events":"none"}):el(s,"rect",{x:cx+.18,y:cy+.16,width:.46,height:.46,fill:OWN[o],stroke:"#fff","stroke-width":.1,"pointer-events":"none"}));
+ m.cities.forEach(c=>{const [cx,cy]=P(c[0],c[1]);el(s,"text",{x:cx,y:cy-.75,"text-anchor":"middle",class:"city","pointer-events":"none"},(c[5]?"★ ":"")+c[2]+" "+c[3])});
+ const L=$("mlegend");[["India (noi)",OWN[1]],[g.opponent+" (AI)",OWN[2]]].forEach(([n,c])=>{const d=el(L,"span");el(d,"span",{class:"sw",style:"background:"+c});d.append(n)});el(L,"span",{},"⬢ città con popolazione · ★ capitale · ● unità militare · ■ unità civile")}
 function gantt(box,g){box.replaceChildren();if(!g.history.length){el(box,"div",{class:"empty"},"Nessuna decisione ancora.");return}
  const names=[...new Set(g.history.map(h=>h.strategy))],W=Math.max(320,box.clientWidth),l=96,rh=26,H=names.length*rh+22,X=v=>l+v/g.max_turns*(W-l-14),s=el(box,"svg",{viewBox:`0 0 ${W} ${H}`,height:H,role:"img","aria-label":"Strategie per turno"});
  names.forEach((n,i)=>{el(s,"text",{x:0,y:i*rh+18},n);el(s,"line",{x1:l,x2:W-14,y1:(i+1)*rh,y2:(i+1)*rh,stroke:"var(--grid)"})});let prev=0;
@@ -53,16 +66,16 @@ function draw(){if(!data)return;const sel=$("game"),keep=sel.value;
  if([...sel.options].map(o=>o.value).join()!==opts.map(o=>o[0]).join()){sel.replaceChildren();opts.forEach(([v,n])=>el(sel,"option",{value:v},n));if(opts.some(o=>o[0]===keep))sel.value=keep;else if(data.games.length)sel.value=data.games.reduce((a,b)=>b.updated>a.updated?b:a).tag}
  const g=data.games.find(x=>x.tag===sel.value);
  if(g){const age=Date.now()/1000-g.updated;$("status").textContent=g.outcome?"Partita finita: "+OUT[g.outcome]:age>120?"Fermo da "+Math.round(age/60)+" min":"In corso, aggiornato "+Math.round(age)+" s fa";
- $("gtitle").textContent=`Turno ${g.turn} di ${g.max_turns} · ${g.war?"in guerra":"in pace"} · ${g.difficulty} · mappa ${g.map_seed}`;
+ $("gtitle").textContent=`Turno ${g.turn} di ${g.max_turns} · ${g.war?"in guerra":"in pace"} · ${g.strategy?"strategia "+g.strategy+" ·":""} ${g.difficulty} · mappa ${g.map_seed}`;
  table($("now"),["",...Object.values(L)],[["India (noi)",...Object.keys(L).map(k=>num(g.me[k]))],[g.opponent+" (AI)",...Object.keys(L).map(k=>num(g.opp[k]))]]);
  const m=$("metric").value;$("ctitle").textContent=L[m]+" nel tempo";const ser=[{n:"India (noi)",c:"var(--me)",v:g.history.map(h=>h.me[m])},{n:g.opponent+" (AI)",c:"var(--opp)",v:g.history.map(h=>h.opp[m])}];
  $("legend").replaceChildren();ser.forEach(q=>{const d=el($("legend"),"span");el(d,"span",{class:"key",style:"background:"+q.c});d.append(q.n)});
- chart($("chart"),g.history.map(h=>h.turn),ser,{xmax:g.max_turns,xname:"turno"});gantt($("gantt"),g)}
+ chart($("chart"),g.history.map(h=>h.turn),ser,{xmax:g.max_turns,xname:"turno"});drawMap($("map"),g);gantt($("gantt"),g)}
  else $("status").textContent="Nessuna partita: avvia il training strategico";
  table($("summary"),["","Partite","Vittorie","Sconfitte","Avanti ai punti","Dietro ai punti","% vittorie","Quota punteggio"],Object.entries(data.summary).map(([k,s])=>[role(k),s.n,s.win,s.loss,s.ahead,s.behind,pct(s.win_rate),pct(s.share)]));
  $("rtitle").textContent=`Vittorie in training (media delle ultime ${data.window} partite)`;
  chart($("rolling"),data.rolling.map(r=>r.game),[{n:"vittorie",c:"var(--me)",v:data.rolling.map(r=>r.win_rate)}],{fmt:pct,xname:"partita",ymin:0,ymax:1});
  table($("recent"),["Ora","Tipo","Mappa","Esito","Turno","Quota punteggio"],data.recent.map(r=>[new Date(r.time*1000).toLocaleTimeString("it-IT"),role(r.role),r.map_seed,OUT[r.outcome],r.turn,pct(r.share)]))}
-let last="";async function poll(){try{const t=await(await fetch("/api/state")).text();data=JSON.parse(t);if(t!==last&&!document.querySelector(".plot:hover")){last=t;draw()}}catch(e){$("status").textContent="Dashboard non raggiungibile: riavvia dashboard.py"}setTimeout(poll,2000)}
+let last="";async function poll(){try{const t=await(await fetch("/api/state")).text();data=JSON.parse(t);if(t!==last&&!document.querySelector(".plot:hover:not(#map)")){last=t;draw()}}catch(e){$("status").textContent="Dashboard non raggiungibile: riavvia dashboard.py"}setTimeout(poll,2000)}
 $("game").onchange=$("metric").onchange=draw;onresize=draw;poll();
 </script></body></html>

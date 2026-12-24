@@ -32,6 +32,8 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Fork (gitignored): comandi `newgame` e `autoturn`, `Civilization.personalityOverride`, `rlConstructionWeights`, obiettivi tech e dichiarazione di guerra. Build: `JAVA_HOME` = JDK 21 (Gradle 8.14 non gira su JDK 25), `gradlew desktop:dist`. JAR separato: `unciv/Unciv-strategic.jar`.
 - Creati: `src/envs/strategic_env.py`, `train_strategic.py`, `evaluate_strategic.py`, `dashboard.py`, `src/dashboard/index.html`, relativi test; sezione `strategic:` nel config.
 - **Risultato negativo**: la sola "personalità" del motore non ha effetto misurabile. Su 40 mappe la quota popolazione è 0.45 (difesa) contro 0.42 e 0.50 (due prove neutre identiche). Servono leve dirette.
+- **Leve dirette** (pesi di costruzione, obiettivi tech, guerra): effetto forte ma tutti e 5 i piani fissi provati sono PEGGIORI della neutra (10 mappe, turno 240: quota punteggio 0.47 neutra contro 0.09-0.20). I pesi erano troppo estremi: provare valori moderati, scelti in base alla situazione.
+- Dashboard: mappa esagonale in diretta e modalità `--watch` (un turno alla volta).
 
 ### Test
 - [x] suite completa verde (193) + training reale di 8.192 step con 4 processi completato

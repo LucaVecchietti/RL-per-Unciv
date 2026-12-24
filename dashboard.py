@@ -37,6 +37,7 @@ def collect(live_dir: Path) -> dict:
                 rows.append(json.loads(line))
             except json.JSONDecodeError:
                 continue
+    rows = [r for r in rows if r["role"] != "watch"]
     rows.sort(key=lambda r: r["time"])
     by_role: dict[str, list[dict]] = {}
     for row in rows:

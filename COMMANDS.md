@@ -87,6 +87,9 @@ tensorboard --logdir logs
 # Pagina locale per seguire le partite → http://localhost:8050
 .venv\Scripts\python dashboard.py
 
+# Partita da guardare sulla mappa: un turno ogni 0,7 secondi (serve la dashboard aperta)
+.venv\Scripts\python evaluate_strategic.py --strategy Neutra --watch 0.7
+
 # Riferimento: AI integrata con strategia neutra
 .venv\Scripts\python evaluate_strategic.py --strategy Neutra --games 40
 

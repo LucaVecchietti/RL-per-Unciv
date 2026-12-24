@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import yaml
 
-from src.envs.strategic_env import StrategicEnv, read_civ, share
+from src.envs.strategic_env import StrategicEnv, read_civ, read_map, share
 
 
 def _civ(name, hist, cities=1, created=1, **extra):
@@ -117,3 +117,30 @@ def test_failed_map_is_replaced_only_in_training(env, monkeypatch):
     seeds.clear()
     with pytest.raises(RuntimeError):
         env.reset(options={"map_seed": 5})
+
+
+def test_read_map_owner_city_and_default_coordinates():
+    """Il motore omette le coordinate nulle; confini, città e unità finiscono sulla casella giusta."""
+    raw = {
+        "tileMap": {"tileList": [
+            {"baseTerrain": "Plains", "terrainFeatures": ["Hill"],
+             "militaryUnit": {"owner": "India", "name": "Warrior"}},
+            {"position": {"y": -2}, "baseTerrain": "Ocean", "civilianUnit": {"owner": "Rome", "name": "Worker"}},
+        ]},
+        "civilizations": [
+            {"civName": "India", "cities": [{"name": "Delhi", "tiles": [{}], "population": {"population": 4},
+                                             "isOriginalCapital": True}]},
+            {"civName": "Rome"}]}
+    got = read_map(raw, "Rome")
+    assert got["tiles"] == [[0, 0, "Hill", 1, "Warrior", 1, "", 0], [0, -2, "Ocean", 0, "", 0, "Worker", 2]]
+    assert got["cities"] == [[0, 0, "Delhi", 4, 1, True]]
+
+
+def test_watch_mode_plays_one_turn_at_a_time(env, monkeypatch):
+    """In modalità guarda ogni turno viene giocato e pubblicato separatamente."""
+    monkeypatch.setattr("src.envs.strategic_env.time.sleep", lambda _s: None)
+    env.watch_delay = 0.1
+    env.reset(options={"map_seed": 1})
+    env.step(0)
+    assert [n for n, _ in env.calls] == [1] * 10
+    assert env._turn == 10 and len(env._history) == 1

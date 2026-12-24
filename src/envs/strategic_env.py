@@ -44,6 +44,39 @@ def read_civ(raw: dict, name: str) -> dict:
     return result
 
 
+def read_map(raw: dict, opponent: str) -> dict:
+    """
+    Riduce la mappa del save al necessario per disegnarla. Proprietari: 0 nessuno, 1 noi, 2 rivale.
+
+    Returns:
+        tiles: [x, y, terreno, proprietario, unità militare, suo proprietario, unità civile, suo proprietario]
+        cities: [x, y, nome, popolazione, proprietario, capitale]
+    """
+    side = {PLAYER: 1, opponent: 2}
+    owners: dict[tuple[int, int], int] = {}
+    cities = []
+    for civ in raw["civilizations"]:
+        owner = side.get(civ.get("civName"), 0)
+        for city in civ.get("cities") or []:
+            for pos in city.get("tiles") or []:
+                owners[(pos.get("x", 0), pos.get("y", 0))] = owner
+            pos = city.get("location") or {}
+            cities.append([pos.get("x", 0), pos.get("y", 0), city.get("name", ""),
+                           (city.get("population") or {}).get("population", 1), owner,
+                           bool(city.get("isOriginalCapital"))])
+    tiles = []
+    for tile in raw.get("tileMap", {}).get("tileList", []):
+        pos = tile.get("position") or {}
+        x, y = pos.get("x", 0), pos.get("y", 0)
+        features = tile.get("terrainFeatures") or []
+        terrain = next((f for f in ("Forest", "Jungle", "Hill") if f in features), tile.get("baseTerrain", ""))
+        military, civilian = tile.get("militaryUnit") or {}, tile.get("civilianUnit") or {}
+        tiles.append([x, y, terrain, owners.get((x, y), 0),
+                      military.get("name", ""), side.get(military.get("owner"), 0),
+                      civilian.get("name", ""), side.get(civilian.get("owner"), 0)])
+    return {"tiles": tiles, "cities": cities}
+
+
 def share(mine: float, theirs: float) -> float:
     """Quota [0,1] di una statistica rispetto al rivale; 0.5 se entrambe nulle."""
     mine, theirs = max(0.0, float(mine)), max(0.0, float(theirs))
@@ -63,8 +96,11 @@ class StrategicEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, config_path: str = "config/default_config.yaml", env_rank: int = 0,
-                 role: str = "train") -> None:
+                 role: str = "train", watch_delay: Optional[float] = None) -> None:
+        """`watch_delay`: se impostato gioca un turno alla volta con questa pausa (s), per guardare la partita."""
         super().__init__()
+        self.watch_delay = watch_delay
+        self._map: dict = {"tiles": [], "cities": []}
         with open(config_path, encoding="utf-8") as f:
             config = yaml.safe_load(f)
         self.cfg: dict = config["strategic"]
@@ -120,8 +156,7 @@ class StrategicEnv(gym.Env):
         action = int(action)
         name = self.strategy_names[action]
         turns = min(self.cfg["decision_turns"], self.cfg["max_turns"] - self._turn)
-        self.headless.auto_turns(self.save_path, turns, self.cfg["strategies"][name])
-        self._read_state()
+        self._play(turns, name)
         current = share(self._me["score"], self._opp["score"])
         self._trend, self._last_share = current - self._last_share, current
         self._last_action = action
@@ -148,6 +183,21 @@ class StrategicEnv(gym.Env):
         """Spegne la JVM."""
         self.headless.close()
 
+    def _play(self, turns: int, name: str) -> None:
+        """Gioca i turni in blocco, oppure uno alla volta se la partita viene guardata."""
+        strategy = self.cfg["strategies"][name]
+        if self.watch_delay is None:
+            self.headless.auto_turns(self.save_path, turns, strategy)
+            self._read_state()
+            return
+        for _ in range(turns):
+            self.headless.auto_turns(self.save_path, 1, strategy)
+            self._read_state()
+            self._write_live(None, name)
+            if self._me["eliminated"] or self._opp["eliminated"] or self._victory:
+                return
+            time.sleep(self.watch_delay)
+
     def _read_state(self) -> None:
         with open(self.save_path, encoding="utf-8") as f:
             raw = json.load(f)
@@ -155,6 +205,7 @@ class StrategicEnv(gym.Env):
         self._turn = int(raw.get("turns", 0))
         self._me, self._opp = read_civ(raw, PLAYER), read_civ(raw, opponent)
         self._victory = raw.get("victoryData")
+        self._map = read_map(raw, opponent)
         civ = next(c for c in raw["civilizations"] if c.get("civName") == PLAYER)
         relation = (civ.get("diplomacy") or {}).get(opponent)
         # il motore omette i valori di default: relazione senza status = guerra
@@ -186,12 +237,13 @@ class StrategicEnv(gym.Env):
         values += [float(self._last_action == i) for i in range(len(self.strategy_names))]
         return np.clip(np.array(values, dtype=np.float32), -1.0, 1.0)
 
-    def _write_live(self, outcome: Optional[str]) -> None:
+    def _write_live(self, outcome: Optional[str], strategy: Optional[str] = None) -> None:
         """Pubblica lo stato per la dashboard; un errore qui non deve mai fermare il training."""
         state = {"tag": self.tag, "role": self.role, "updated": time.time(), "map_seed": self._seed_map,
                  "difficulty": self.cfg["difficulty"], "opponent": self.cfg["opponent"],
                  "max_turns": self.cfg["max_turns"], "turn": self._turn, "outcome": outcome, "war": self._war,
-                 "me": self._me, "opp": self._opp, "history": self._history}
+                 "me": self._me, "opp": self._opp, "history": self._history, "map": self._map,
+                 "strategy": strategy or (self._history[-1]["strategy"] if self._history else None)}
         try:
             target = self.live_dir / f"game_{self.tag}.json"
             tmp = target.with_suffix(".tmp")
