@@ -115,6 +115,7 @@ class StrategicEnv(gym.Env):
             jar_path=self.cfg["jar_path"],
             timeout=unciv_cfg.get("headless_timeout", 60),
             java_path=unciv_cfg.get("java_path", "java"),
+            java_options=unciv_cfg.get("java_options"),
         )
         self.action_space = gym.spaces.Discrete(len(self.strategy_names))
         self.observation_space = gym.spaces.Box(

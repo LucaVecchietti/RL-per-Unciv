@@ -453,3 +453,13 @@ def test_noisy_stderr_does_not_block(tmp_path):
         server.advance_turn(save)
     server.close()
     assert server.restart_count == 0
+
+
+def test_java_options_precede_jar(headless, tmp_path):
+    """Le opzioni della JVM (es. tetto di memoria) vanno prima di -jar."""
+    save = tmp_path / "game.json"
+    save.write_text("{}")
+    server = UncivHeadless(jar_path=str(headless.jar_path), java_options=["-Xmx600m"])
+    with patch("subprocess.Popen", return_value=_make_popen_mock(["ok 1"])) as popen:
+        server.advance_turn(save)
+    assert popen.call_args.args[0] == ["java", "-Xmx600m", "-jar", str(headless.jar_path), "--server"]

@@ -67,7 +67,8 @@ class UncivEnv(gym.Env):
         action_timeout = unciv_cfg.get("headless_action_timeout", 5)
         java_path = unciv_cfg.get("java_path", "java")
         self.headless = UncivHeadless(
-            jar_path=jar_path, timeout=timeout, java_path=java_path, action_timeout=action_timeout
+            jar_path=jar_path, timeout=timeout, java_path=java_path, action_timeout=action_timeout,
+            java_options=unciv_cfg.get("java_options"),
         )
 
         constructions = load_early_game_constructions(jar_path)

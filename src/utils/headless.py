@@ -34,6 +34,7 @@ class UncivHeadless:
         timeout: int = 60,
         java_path: str = "java",
         action_timeout: int = 5,
+        java_options: Optional[list[str]] = None,
     ) -> None:
         self.jar_path = Path(jar_path)
         # timeout = startup (READY) + advance: comandi che possono essere genuinamente lenti
@@ -41,6 +42,8 @@ class UncivHeadless:
         # action_timeout = comandi-unità (move/found/improve/legalmoves): normale <1s, oltre = hang quasi certo
         self.action_timeout = action_timeout
         self.java_path = java_path
+        # opzioni JVM, es. ["-Xmx600m"]: senza tetto ogni JVM può arrivare a 1/4 della RAM
+        self.java_options: list[str] = list(java_options or [])
         self._process: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
         # Ultime righe di stderr della JVM (diagnostica)
@@ -124,7 +127,7 @@ class UncivHeadless:
             return
 
         self._process = subprocess.Popen(
-            [self.java_path, "-jar", str(self.jar_path), "--server"],
+            [self.java_path, *self.java_options, "-jar", str(self.jar_path), "--server"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

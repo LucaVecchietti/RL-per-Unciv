@@ -35,6 +35,11 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **Leve dirette** (pesi di costruzione, obiettivi tech, guerra): effetto forte ma tutti e 5 i piani fissi provati sono PEGGIORI della neutra (10 mappe, turno 240: quota punteggio 0.47 neutra contro 0.09-0.20). I pesi erano troppo estremi: provare valori moderati, scelti in base alla situazione.
 - Dashboard: mappa esagonale in diretta e modalità `--watch` (un turno alla volta).
 
+### Training strategico di prova
+- Interrotto dopo ~50 minuti su 60 per memoria di sistema esaurita; modello salvo a 30.000 decisioni (1.238 partite).
+- In training: sconfitte dal 75% (primo quinto) al 67% (ultimo), vittorie dall'11% al 17%. "Edifici" sale dal 15% al 48% delle scelte.
+- Fix: `unciv.java_options` limita la memoria di ogni JVM (prima nessun tetto, con 5+ JVM in parallelo).
+
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
 
