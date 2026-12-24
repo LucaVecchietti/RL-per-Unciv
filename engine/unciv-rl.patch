@@ -99,7 +99,7 @@ index 10a1dd2fd8351393d99145b4ded0105876cd5e2c..7dbf30a93767913af5b50b807f003f4a
       * Scales the value to a more meaningful range, where 10 is 2, and 5 is 1, and 0 is 0
       */
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index f699e930957e043e7c8f60d2d7a37400d4e88d15..5efea135ce4b2ed725b6d0a4de91df66ffee1569 100644
+index f699e930957e043e7c8f60d2d7a37400d4e88d15..844c1b26427fee9f2766b3ce85b85926cd7956d9 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -110,7 +110,33 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..5efea135ce4b2ed725b6d0a4de91df66
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -38,6 +39,371 @@ internal object DesktopLauncher {
+@@ -35,9 +36,404 @@ import kotlin.system.exitProcess
+ 
+ internal object DesktopLauncher {
+ 
++    /** RL: duello India (Human) vs [opponent] (AI) su mappa piccola, con tutte le condizioni di vittoria attive. */
++    private fun newDuel(difficultyName: String, mapSeed: Long, opponent: String): com.unciv.logic.GameInfo {
++        val params = com.unciv.models.metadata.GameParameters().apply {
++            difficulty = difficultyName
++            numberOfCityStates = 0
++            minNumberOfCityStates = 0
++            maxNumberOfCityStates = 0
++            noBarbarians = true
++            players = arrayListOf(
++                com.unciv.models.metadata.Player("India", com.unciv.logic.civilization.PlayerType.Human),
++                com.unciv.models.metadata.Player(opponent, com.unciv.logic.civilization.PlayerType.AI)
++            )
++            victoryTypes = ArrayList(com.unciv.models.ruleset.RulesetCache[baseRuleset]!!.victories.values
++                .filter { !it.hiddenInVictoryScreen }.map { it.name })
++        }
++        val mapParams = com.unciv.logic.map.MapParameters().apply {
++            mapSize = com.unciv.logic.map.MapSize.Tiny
++            reseed()
++            seed = mapSeed
++        }
++        return com.unciv.logic.GameStarter.startNewGame(com.unciv.models.metadata.GameSetupInfo(params, mapParams))
++    }
++
      @JvmStatic
      fun main(arg: Array<String>) {
  
@@ -185,27 +211,34 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..5efea135ce4b2ed725b6d0a4de91df66
 +                                // → "ok <turn>" | "error ..."
 +                                try {
 +                                    val parts = trimmed.split(" ")
-+                                    val params = com.unciv.models.metadata.GameParameters().apply {
-+                                        difficulty = parts[2]
-+                                        numberOfCityStates = 0
-+                                        minNumberOfCityStates = 0
-+                                        maxNumberOfCityStates = 0
-+                                        noBarbarians = true
-+                                        players = arrayListOf(
-+                                            com.unciv.models.metadata.Player("India", com.unciv.logic.civilization.PlayerType.Human),
-+                                            com.unciv.models.metadata.Player(parts[4], com.unciv.logic.civilization.PlayerType.AI)
-+                                        )
-+                                    }
-+                                    val mapParams = com.unciv.logic.map.MapParameters().apply {
-+                                        mapSize = com.unciv.logic.map.MapSize.Tiny
-+                                        seed = parts[3].toLong()
-+                                        reseed()
-+                                        seed = parts[3].toLong()
-+                                    }
-+                                    val gameInfo = com.unciv.logic.GameStarter.startNewGame(
-+                                        com.unciv.models.metadata.GameSetupInfo(params, mapParams))
++                                    val gameInfo = newDuel(parts[2], parts[3].toLong(), parts[4])
 +                                    java.io.File(parts[1]).writeText(UncivFiles.gameInfoToString(gameInfo), Charsets.UTF_8)
 +                                    println("ok ${gameInfo.turns}")
++                                } catch (e: Throwable) {
++                                    val msg = "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' ')
++                                    println("error $msg")
++                                }
++                                System.out.flush()
++                            } else if (trimmed.startsWith("benchmark ")) {
++                                // benchmark <difficulty> <seed> <opponent> <maxTurns> → partita AI vs AI tutta in memoria
++                                // → "ok turn=.. ms=.. winner=.. type=.."
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val gameInfo = newDuel(parts[1], parts[2].toLong(), parts[3])
++                                    UncivGame.Current.gameInfo = gameInfo
++                                    val start = System.nanoTime()
++                                    while (gameInfo.turns < parts[4].toInt() && gameInfo.victoryData == null
++                                            && gameInfo.civilizations.none { it.isMajorCiv() && it.isDefeated() }) {
++                                        val civ = gameInfo.currentPlayerCiv
++                                        civ.playerType = com.unciv.logic.civilization.PlayerType.AI
++                                        try { com.unciv.logic.civilization.managers.TurnManager(civ).automateTurn() }
++                                        finally { civ.playerType = com.unciv.logic.civilization.PlayerType.Human }
++                                        gameInfo.nextTurn()
++                                    }
++                                    val ms = (System.nanoTime() - start) / 1_000_000
++                                    val alive = gameInfo.civilizations.filter { it.isMajorCiv() && !it.isDefeated() }
++                                    val winner = gameInfo.victoryData?.winningCiv ?: alive.singleOrNull()?.civName ?: "none"
++                                    println("ok turn=${gameInfo.turns} ms=$ms winner=$winner type=${gameInfo.victoryData?.victoryType ?: "-"}")
 +                                } catch (e: Throwable) {
 +                                    val msg = "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' ')
 +                                    println("error $msg")

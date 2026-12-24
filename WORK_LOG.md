@@ -40,6 +40,14 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - In training: sconfitte dal 75% (primo quinto) al 67% (ultimo), vittorie dall'11% al 17%. "Edifici" sale dal 15% al 48% delle scelte.
 - Fix: `unciv.java_options` limita la memoria di ogni JVM (prima nessun tetto, con 5+ JVM in parallelo).
 
+- **Confronto finale** (Prince, 80 mappe mai viste, solo conquista): agente 18 vittorie / 43 sconfitte, AI neutra 17 / 39. Differenza di quota punteggio -0.029 (errore standard 0.058): **nessuna differenza misurabile**. L'agente sceglie "Edifici" nel 93% dei casi: ha imparato una strategia quasi fissa, non ad adattarsi.
+
+### Tappa 0 (in corso)
+- Fatto: `newgame` attiva tutte le vittorie; comando `benchmark` (partita AI contro AI in memoria). `Unciv-strategic.jar` è ancora la versione precedente, senza vittorie attive.
+- Misura: 13 partite su 13 finite entro il turno 500 (mediana 260), con tutti e 4 i tipi di vittoria; 7 vinte da India, 6 da Roma.
+- Velocità: 17,4 turni/s per processo con 4 processi, cioè ~1.000 partite/ora al massimo. Il limite ora è il calcolo del motore, non il JSON.
+- TODO: server in memoria con decisioni e azioni legali; registrazione delle decisioni dell'AI; riferimento su 80 mappe con vittorie attive.
+
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
 

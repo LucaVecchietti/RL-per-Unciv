@@ -72,4 +72,4 @@ if __name__ == "__main__":
     out = Path(cfg["log_dir"]) / f"valutazione_{label}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rows, indent=1), encoding="utf-8")
-    print(label, summarize(rows), "→", out)
+    print(label, summarize(rows), "salvato in", out)
