@@ -58,7 +58,10 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - RL: primo tratto fermato dopo 384 partite per memoria di sistema esaurita (47% vinte nelle prime 192, 54% nelle ultime 192: entro il caso); ripreso dal modello salvato con 3 JVM. Ogni JVM usa ~0,35 GB di RAM.
 - `evaluate_decisions.py --resume`: risultati salvati a ogni partita, una valutazione interrotta riprende.
 - Dopo una compilazione resta attivo il demone Kotlin (1,4 GB): va chiuso.
-- TODO: esito di 1 ora di RL e confronto RL/imitazione su 200 mappe.
+- **Esito Tappa A** (Prince, India contro Roma, stesse 200 mappe mai viste): RL **150 vinte (75%)**, maestro 98 (49%), imitazione 96 (48%). RL-maestro +26 punti (errore standard 4,1); RL-imitazione +27 (4,8). Totale RL: 1.664 partite.
+- Cosa è cambiato (12 partite RL contro 9 di imitazione): apre sempre con Tradizione completa invece di Libertà; Bronze Working, Steel e Gunpowder prima. Le vittorie per dominio passano da 25 (maestro) a 66, le sconfitte per dominio da 60 a 35.
+- Limiti: un solo avversario (Roma), una sola civiltà (India), una sola difficoltà, mappe piccole; città e unità ancora gestite dal motore. Modello: `models/checkpoints/decision/rl_1664.pt` (solo locale, non versionato).
+- TODO: verificare contro altri avversari e difficoltà; Tappa B (città).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
