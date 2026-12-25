@@ -49,8 +49,38 @@ def collect(live_dir: Path) -> dict:
             "rolling": rolling[::-1][::step][::-1], "window": _WINDOW, "recent": rows[-12:][::-1]}
 
 
-def make_handler(live_dir: Path) -> type[BaseHTTPRequestHandler]:
-    """Crea l'handler HTTP (sola lettura) per la cartella indicata."""
+def collect_decisions(data_dir: Path) -> dict:
+    """Agente completo: andamento dell'RL e valutazioni (anche in corso), le più recenti prima."""
+    rl, evaluations = [], []
+    try:
+        lines = (data_dir / "rl_log.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    games, previous = 0, 0
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if row["iteration"] == 1:  # ogni avvio ricomincia a contare da zero
+            previous = 0
+        games, previous = games + row["games"] - previous, row["games"]
+        rl.append({"games": games, "win_rate": row["win_rate"]})
+    for path in data_dir.glob("eval_*.json"):
+        try:
+            results = list(json.loads(path.read_text(encoding="utf-8")).values())
+            updated = path.stat().st_mtime
+        except (OSError, json.JSONDecodeError):
+            continue
+        won = sum(r["won"] for r in results)
+        evaluations.append({"label": path.stem.removeprefix("eval_"), "n": len(results), "won": won,
+                            "win_rate": won / len(results) if results else None, "updated": updated})
+    evaluations.sort(key=lambda e: e["updated"], reverse=True)
+    return {"rl": rl, "evaluations": evaluations}
+
+
+def make_handler(live_dir: Path, decisions_dir: Path) -> type[BaseHTTPRequestHandler]:
+    """Crea l'handler HTTP (sola lettura) per le cartelle indicate."""
 
     class Handler(BaseHTTPRequestHandler):
         """Serve la pagina e lo stato JSON."""
@@ -60,7 +90,7 @@ def make_handler(live_dir: Path) -> type[BaseHTTPRequestHandler]:
             if self.path == "/":
                 body, kind = _PAGE.read_bytes(), "text/html; charset=utf-8"
             elif self.path == "/api/state":
-                body, kind = json.dumps(collect(live_dir)).encode(), "application/json"
+                body, kind = json.dumps({**collect(live_dir), "decisions": collect_decisions(decisions_dir)}).encode(), "application/json"
             else:
                 self.send_error(404)
                 return
@@ -83,6 +113,7 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8050)
     args = parser.parse_args()
     with open(args.config, encoding="utf-8") as f:
-        directory = Path(yaml.safe_load(f)["strategic"]["live_dir"])
+        config = yaml.safe_load(f)
+    directories = Path(config["strategic"]["live_dir"]), Path(config["decision"]["data_dir"])
     print(f"Dashboard: http://localhost:{args.port}", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(directory)).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(*directories)).serve_forever()
