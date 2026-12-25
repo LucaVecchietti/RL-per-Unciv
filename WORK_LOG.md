@@ -55,6 +55,9 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Registrate 600 partite del maestro senza errori (318 vinte, 53%). Imitazione su 90 partite tenute da parte: accordo 86% politiche (caso 19%), 53% tecnologie (caso 26%), 70% tecnologie gratuite (caso 29%).
 - `train_decision_rl.py`: PPO a partire dall'imitazione, ricompensa = vittoria, freno KL verso il maestro; testato senza JVM (`tests/test_decision_rl.py`), non ancora lanciato su partite vere.
 - Confronto su 80 mappe mai viste: imitazione 40 vinte, maestro 37 (differenza +3,7 punti, errore standard 7,2): alla pari entro il caso.
+- RL: primo tratto fermato dopo 384 partite per memoria di sistema esaurita (47% vinte nelle prime 192, 54% nelle ultime 192: entro il caso); ripreso dal modello salvato con 3 JVM. Ogni JVM usa ~0,35 GB di RAM.
+- `evaluate_decisions.py --resume`: risultati salvati a ogni partita, una valutazione interrotta riprende.
+- Dopo una compilazione resta attivo il demone Kotlin (1,4 GB): va chiuso.
 - TODO: esito di 1 ora di RL e confronto RL/imitazione su 200 mappe.
 
 ### Motore versionato

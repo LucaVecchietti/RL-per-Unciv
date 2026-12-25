@@ -109,7 +109,7 @@ decision:
   opponent: "Rome"
   max_turns: 500
   timeout: 180                    # secondi massimi senza alcuna riga dal motore
-  workers: 4                      # JVM in parallelo (~0.6 GB ciascuna)
+  workers: 3                      # JVM in parallelo (~0.35 GB di RAM ciascuna)
   record_seeds_start: 1000000     # registrazione: mappe disgiunte da valutazione (1..) e RL
   eval_seeds_start: 1
   data_dir: "logs/decisions"      # partite registrate (non versionate)

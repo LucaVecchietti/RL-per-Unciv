@@ -17,6 +17,7 @@ if __name__ == "__main__":
     parser.add_argument("--types", default=",".join(DECISION_TYPES))
     parser.add_argument("--games", type=int, default=80)
     parser.add_argument("--label", help="nome del file dei risultati")
+    parser.add_argument("--resume", action="store_true", help="riprende una valutazione interrotta con la stessa etichetta")
     args = parser.parse_args()
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
@@ -34,10 +35,17 @@ if __name__ == "__main__":
         return result
 
     first = cfg["eval_seeds_start"]
-    results = dict(run_games(config, range(first, first + args.games), task, cfg["workers"]))
     out = Path(cfg["data_dir"]) / f"eval_{label}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(results), encoding="utf-8")
+    results = {}
+    if args.resume and out.exists():
+        results = {int(seed): r for seed, r in json.loads(out.read_text(encoding="utf-8")).items()}
+    seeds = [seed for seed in range(first, first + args.games) if seed not in results]
+    for seed, result in run_games(config, seeds, task, cfg["workers"]):
+        results[seed] = result
+        temporary = out.with_suffix(".tmp")  # salvataggio a ogni partita: un'interruzione non perde nulla
+        temporary.write_text(json.dumps(results), encoding="utf-8")
+        temporary.replace(out)
     wins = sum(r["won"] for r in results.values())
     draws = sum(not r["winner"] for r in results.values())
     print(f"{label}: {wins} vinte, {len(results) - wins - draws} perse, {draws} senza vincitore; salvato in {out}")
