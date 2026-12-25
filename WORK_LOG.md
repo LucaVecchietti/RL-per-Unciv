@@ -66,14 +66,17 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Dashboard: mappa dal vivo del nuovo agente (`src/utils/live_view.py`, istantanee `M` da `RlSession`), ultime decisioni, `evaluate_decisions.py --watch SECONDI`.
 - TODO: Tappa B (città).
 
-### Tappa B1 — costruzioni delle città (in corso)
+### Tappa B1 — costruzioni delle città (conclusa)
 - Motore: `RlDecider.chooseConstruction`, decisione `build` con tutte le costruzioni legali (~18 opzioni, 220-330 decisioni a partita), costo, turni, difese ed effetto stimato sulle rese. Restano al motore: ordine di addestrare coloni (`trainSettler`), acquisti, città fantoccio.
 - Python: una rete per ambito (`CivEncoder`, `CityEncoder`, `DecisionAgent`); `--domain`, `--agent` e più modelli in `--model`. Dati spostati in `logs/decisions/teacher_<ambito>`, log RL in `rl_log_<ambito>.jsonl`, imitazione in `imitation_<ambito>.pt`.
 - I dati del maestro per le città si registrano con tecnologie e politiche giocate da `rl_1664.pt`, cioè nelle situazioni che l'agente incontrerà.
 - Registrate 400 partite (~72% vinte con `rl_1664` + costruzioni del maestro). Imitazione: 78% di accordo (caso 6%).
 - Imitazione delle città su 200 mappe: 130 vinte (65%), contro 75% di `rl_200` (-10 punti, errore standard 4,3) e 49% del maestro (+16, errore standard 4,5). Perde terreno: per la regola di avanzamento non sostituisce ancora le costruzioni del motore.
 - RL città interrotto dopo 192 partite per memoria di sistema esaurita. Causa probabile: `build_batch` valutava ~15.000 decisioni in un solo passaggio (picco misurato 3,2 GB). Ora a blocchi (`predict`): picco 1,3 GB, risultati identici. Ripreso da `rl_city_parziale.pt`.
-- TODO: esito di 90 minuti di RL sulle città (`citta_200`). Dopo: B2 (acquisti, caselle lavorate, annessioni).
+- **Esito Tappa B1** (Prince, India contro Roma, stesse 200 mappe): RL città + `rl_1664` **150 vinte (75%)**. Contro `rl_200` 0 punti (errore standard 4,2: non esclude differenze fino a circa 8 punti in un senso o nell'altro); contro l'imitazione delle città +10 (4,1); contro il maestro +26 (4,6).
+- Totale RL città: 1.728 partite (192 + 1.536). La rete non gioca meglio delle costruzioni del motore, ma le sostituisce senza perdita misurabile: adottata secondo il criterio fissato prima della prova. Modello: `models/checkpoints/decision/rl_city_1728.pt` (solo locale).
+- Non verificato con le città: altri avversari e altre difficoltà.
+- TODO: B2 (acquisti, caselle lavorate e specialisti, annessioni, vendita edifici); resta al motore anche `trainSettler`.
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
