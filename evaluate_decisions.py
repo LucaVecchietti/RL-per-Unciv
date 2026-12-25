@@ -17,6 +17,8 @@ if __name__ == "__main__":
     parser.add_argument("--types", default=",".join(DECISION_TYPES))
     parser.add_argument("--games", type=int, default=80)
     parser.add_argument("--label", help="nome del file dei risultati")
+    parser.add_argument("--opponents", help="avversari separati da virgola, a rotazione sulle mappe (predefinito: config)")
+    parser.add_argument("--difficulty", help="difficoltà (predefinita: config)")
     parser.add_argument("--resume", action="store_true", help="riprende una valutazione interrotta con la stessa etichetta")
     args = parser.parse_args()
     with open(args.config, encoding="utf-8") as f:
@@ -26,13 +28,17 @@ if __name__ == "__main__":
     policy = DecisionPolicy.load(Path(args.model)) if args.model else None
     label = args.label or (Path(args.model).stem if args.model else "maestro")
 
+    opponents = args.opponents.split(",") if args.opponents else [cfg["opponent"]]
+    difficulty = args.difficulty or cfg["difficulty"]
+
     def task(game, seed: int) -> dict:
+        opponent = opponents[seed % len(opponents)]
         if policy is None:
-            _, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"])
+            _, result = game.play(difficulty, seed, opponent, cfg["max_turns"])
         else:
-            _, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
+            _, result = game.play(difficulty, seed, opponent, cfg["max_turns"],
                                   args.types.split(","), policy.choose)
-        return result
+        return {**result, "opponent": opponent, "difficulty": difficulty}
 
     first = cfg["eval_seeds_start"]
     out = Path(cfg["data_dir"]) / f"eval_{label}.json"
