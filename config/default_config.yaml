@@ -114,6 +114,10 @@ decision:
   eval_seeds_start: 1
   data_dir: "logs/decisions"      # partite registrate (non versionate)
   save_dir: "models/checkpoints/decision"
+  live:                           # mappa dal vivo nella dashboard
+    dir: "logs/decisions/live"
+    turns: 5                      # turni tra due istantanee
+    min_interval: 1.0             # secondi minimi tra due scritture su disco
   net:
     hidden: 256
     embedding: 32

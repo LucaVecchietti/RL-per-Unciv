@@ -154,7 +154,7 @@ index 10a1dd2fd8351393d99145b4ded0105876cd5e2c..7dbf30a93767913af5b50b807f003f4a
       * Scales the value to a more meaningful range, where 10 is 2, and 5 is 1, and 0 is 0
       */
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index f699e930957e043e7c8f60d2d7a37400d4e88d15..7907536d984ddf99e3aef9ec1d5c74d32f34e22d 100644
+index f699e930957e043e7c8f60d2d7a37400d4e88d15..6f86a1409513aef9168c43c914dd87662463aecb 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -278,11 +278,11 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..7907536d984ddf99e3aef9ec1d5c74d3
 +                                println("V " + RlSession.vocabulary(com.unciv.models.ruleset.RulesetCache[com.unciv.models.metadata.GameParameters().baseRuleset]!!))
 +                                System.out.flush()
 +                            } else if (trimmed.startsWith("play ")) {
-+                                // play <difficulty> <seed> <opponent> <maxTurns> <tipi|-> → vedi RlSession
++                                // play <difficulty> <seed> <opponent> <maxTurns> <tipi|-> [turni tra istantanee] → vedi RlSession
 +                                try {
 +                                    val parts = trimmed.split(" ")
 +                                    val types = if (parts[5] == "-") emptySet() else parts[5].split(",").toSet()
-+                                    RlSession(newDuel(parts[1], parts[2].toLong(), parts[3]), types, reader).play(parts[4].toInt())
++                                    RlSession(newDuel(parts[1], parts[2].toLong(), parts[3]), types, reader, parts.getOrNull(6)?.toInt() ?: 0).play(parts[4].toInt())
 +                                } catch (e: Throwable) {
 +                                    println("error " + "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' '))
 +                                }
@@ -585,10 +585,10 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..7907536d984ddf99e3aef9ec1d5c74d3
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..6b0c9fdbf7e70a0d140dd544cc5e7c35f9f56f73
+index 0000000000000000000000000000000000000000..461bd0f0d38a0d8d98af30aecce891b29c44ada8
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,115 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
@@ -609,9 +609,11 @@ index 0000000000000000000000000000000000000000..6b0c9fdbf7e70a0d140dd544cc5e7c35
 + *
 + * Righe emesse: `D {json}` decisione registrata (scelta del maestro applicata), `Q {json}` domanda all'agente
 + * (attende `act <indice>`), `E {json}` fine partita.
++ * `M {json}` istantanea della partita ogni [liveEvery] turni e alla fine (0 = mai); attende `go`, così chi guarda detta il ritmo.
 + * [agentTypes] vuoto = solo registrazione; altrimenti i tipi non elencati restano al motore e non vengono emessi.
 + */
-+internal class RlSession(private val game: GameInfo, private val agentTypes: Set<String>, private val reader: BufferedReader) : RlDecider {
++internal class RlSession(private val game: GameInfo, private val agentTypes: Set<String>, private val reader: BufferedReader,
++                         private val liveEvery: Int = 0) : RlDecider {
 +
 +    class Aborted : Exception("abort")
 +
@@ -638,7 +640,9 @@ index 0000000000000000000000000000000000000000..6b0c9fdbf7e70a0d140dd544cc5e7c35
 +                civ.playerType = PlayerType.AI
 +                try { TurnManager(civ).automateTurn() } finally { civ.playerType = PlayerType.Human }
 +                game.nextTurn()
++                if (liveEvery > 0 && game.turns % liveEvery == 0) snapshot(civ)
 +            }
++            if (liveEvery > 0) snapshot(civ)
 +        } finally { civ.rlDecider = null }
 +        val alive = game.civilizations.filter { it.isMajorCiv() && !it.isDefeated() }
 +        val winner = game.victoryData?.winningCiv ?: alive.singleOrNull()?.civName ?: ""
@@ -646,6 +650,28 @@ index 0000000000000000000000000000000000000000..6b0c9fdbf7e70a0d140dd544cc5e7c35
 +        val opponent = game.civilizations.first { it.isMajorCiv() && it != civ }
 +        println("E {\"turn\":${game.turns},\"winner\":${quote(winner)},\"type\":${quote(type)},\"won\":${winner == civ.civName}," +
 +            "\"me\":${ranking(civ)},\"opp\":${ranking(opponent)}}")
++    }
++
++    /** Stato completo per chi guarda: non passa all'agente, che vede solo ciò che è in [describe]. */
++    private fun snapshot(civ: Civilization) {
++        val opponent = game.civilizations.first { it.isMajorCiv() && it != civ }
++        fun side(owner: Civilization?) = when (owner) { civ -> 1; opponent -> 2; else -> 0 }
++        val shown = listOf("Forest", "Jungle", "Hill")
++        val tiles = game.tileMap.values.map { tile ->
++            val terrain = shown.firstOrNull { it in tile.terrainFeatures } ?: tile.baseTerrain
++            val military = tile.militaryUnit
++            val civilian = tile.civilianUnit
++            "[${tile.position.x.toInt()},${tile.position.y.toInt()},${quote(terrain)},${side(tile.getOwner())}," +
++                "${quote(military?.name ?: "")},${side(military?.civ)},${quote(civilian?.name ?: "")},${side(civilian?.civ)}]"
++        }
++        val cities = listOf(civ, opponent).flatMap { it.cities }.map {
++            "[${it.location.x.toInt()},${it.location.y.toInt()},${quote(it.name)},${it.population.population},${side(it.civ)},${it.isCapital()}]"
++        }
++        println("M {\"turn\":${game.turns},\"war\":${civ.knows(opponent) && civ.isAtWarWith(opponent)}," +
++            "\"me\":${ranking(civ)},\"opp\":${ranking(opponent)},\"cities\":[${civ.cities.size},${opponent.cities.size}]," +
++            "\"map\":{\"tiles\":$tiles,\"cities\":$cities}}")
++        System.out.flush()
++        if (reader.readLine() != "go") throw Aborted()
 +    }
 +
 +    private fun describe(type: String, civ: Civilization, options: List<INamed>, teacher: Int): String {

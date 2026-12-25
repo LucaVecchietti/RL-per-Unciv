@@ -5,6 +5,8 @@ import subprocess
 import threading
 from typing import Callable, Iterable, Optional
 
+from src.utils.live_view import LiveView
+
 Chooser = Callable[[dict], int]
 
 
@@ -20,6 +22,7 @@ class DecisionGame:
         self._command = [java_path, *(java_options or []), "-jar", jar_path, "--server"]
         self._timeout = timeout
         self._process: Optional[subprocess.Popen] = None
+        self.slot = 0  # numero della JVM quando se ne usano più insieme
 
     @classmethod
     def from_config(cls, config: dict) -> "DecisionGame":
@@ -34,13 +37,15 @@ class DecisionGame:
         return json.loads(self._read(("V ",))[2:])
 
     def play(self, difficulty: str, seed: int, opponent: str, max_turns: int,
-             types: Iterable[str] = (), choose: Optional[Chooser] = None) -> tuple[list[dict], dict]:
+             types: Iterable[str] = (), choose: Optional[Chooser] = None,
+             live: Optional[LiveView] = None, live_turns: int = 0) -> tuple[list[dict], dict]:
         """
         Gioca una partita.
 
         Args:
             types: decisioni affidate a `choose`; vuoto = il motore gioca da solo e tutto viene registrato.
             choose: riceve la decisione e restituisce l'indice dell'opzione.
+            live: se presente, riceve un'istantanea della partita ogni `live_turns` turni.
 
         Returns:
             (decisioni, risultato); con `choose` ogni decisione contiene anche "action".
@@ -48,16 +53,28 @@ class DecisionGame:
         types = list(types)
         if bool(types) != (choose is not None):
             raise ValueError("types e choose vanno indicati insieme")
-        self._send(f"play {difficulty} {seed} {opponent} {max_turns} {','.join(types) or '-'}")
+        self._send(f"play {difficulty} {seed} {opponent} {max_turns} {','.join(types) or '-'}"
+                   + (f" {live_turns}" if live else ""))
+        if live:
+            live.start(seed, difficulty, opponent, max_turns)
         decisions: list[dict] = []
         while True:
-            line = self._read(("D ", "Q ", "E "))
+            line = self._read(("D ", "Q ", "E ", "M "))
             payload = json.loads(line[2:])
+            if line[0] == "M":
+                if live:
+                    live.snapshot(payload)
+                self._send("go")
+                continue
             if line[0] == "E":
+                if live:
+                    live.finish(payload)
                 return decisions, payload
             if line[0] == "Q":
                 payload["action"] = int(choose(payload))
                 self._send(f"act {payload['action']}")
+                if live:
+                    live.decision(payload, payload["action"])
             decisions.append(payload)
 
     def close(self) -> None:

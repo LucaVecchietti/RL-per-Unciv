@@ -9,6 +9,7 @@ import yaml
 
 from src.agents.decision_policy import DECISION_TYPES, DecisionPolicy
 from src.utils.game_pool import run_games
+from src.utils.live_view import make_live_view
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Valutazione sulle mappe mai viste")
@@ -19,6 +20,8 @@ if __name__ == "__main__":
     parser.add_argument("--label", help="nome del file dei risultati")
     parser.add_argument("--opponents", help="avversari separati da virgola, a rotazione sulle mappe (predefinito: config)")
     parser.add_argument("--difficulty", help="difficoltà (predefinita: config)")
+    parser.add_argument("--watch", type=float, metavar="SECONDI",
+                        help="una partita alla volta, un turno ogni SECONDI, da guardare nella dashboard")
     parser.add_argument("--resume", action="store_true", help="riprende una valutazione interrotta con la stessa etichetta")
     args = parser.parse_args()
     with open(args.config, encoding="utf-8") as f:
@@ -26,18 +29,21 @@ if __name__ == "__main__":
     cfg = config["decision"]
     torch.set_num_threads(1)
     policy = DecisionPolicy.load(Path(args.model)) if args.model else None
-    label = args.label or (Path(args.model).stem if args.model else "maestro")
+    label = args.label or ("guardata" if args.watch else None) or (Path(args.model).stem if args.model else "maestro")
 
     opponents = args.opponents.split(",") if args.opponents else [cfg["opponent"]]
     difficulty = args.difficulty or cfg["difficulty"]
 
     def task(game, seed: int) -> dict:
         opponent = opponents[seed % len(opponents)]
+        role = "watch" if args.watch else "agent" if policy else "teacher"
+        live = {"live": make_live_view(config, game.slot, role, args.watch),
+                "live_turns": 1 if args.watch else cfg["live"]["turns"]}
         if policy is None:
-            _, result = game.play(difficulty, seed, opponent, cfg["max_turns"])
+            _, result = game.play(difficulty, seed, opponent, cfg["max_turns"], **live)
         else:
             _, result = game.play(difficulty, seed, opponent, cfg["max_turns"],
-                                  args.types.split(","), policy.choose)
+                                  args.types.split(","), policy.choose, **live)
         return {**result, "opponent": opponent, "difficulty": difficulty}
 
     first = cfg["eval_seeds_start"]
@@ -47,7 +53,7 @@ if __name__ == "__main__":
     if args.resume and out.exists():
         results = {int(seed): r for seed, r in json.loads(out.read_text(encoding="utf-8")).items()}
     seeds = [seed for seed in range(first, first + args.games) if seed not in results]
-    for seed, result in run_games(config, seeds, task, cfg["workers"]):
+    for seed, result in run_games(config, seeds, task, 1 if args.watch else cfg["workers"]):
         results[seed] = result
         temporary = out.with_suffix(".tmp")  # salvataggio a ogni partita: un'interruzione non perde nulla
         temporary.write_text(json.dumps(results), encoding="utf-8")

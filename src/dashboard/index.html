@@ -20,20 +20,20 @@ svg text{fill:var(--ink2);font-size:12px}.tip{position:absolute;top:0;pointer-ev
 <header><h1>Unciv RL</h1></header>
 <section><h2>Agente completo: valutazioni su mappe mai viste</h2><div class="scroll"><table id="evals"></table></div></section>
 <section><h2>Agente completo: vittorie durante l'RL (a ogni aggiornamento)</h2><div class="plot" id="rl"></div></section>
-<header><h2 style="margin:0">Agente strategico (versione precedente)</h2><span id="status">In attesa dei dati…</span></header>
+<header><h2 style="margin:0">Partita dal vivo</h2><span id="status">In attesa dei dati…</span></header>
 <div class="filters"><label>Partita <select id="game"></select></label><label>Grafico <select id="metric">
 <option value="score">Punteggio</option><option value="population">Popolazione</option><option value="techs">Tecnologie</option><option value="cities">Città</option><option value="production">Produzione</option><option value="force">Forza militare</option><option value="gold">Oro</option><option value="happiness">Felicità</option></select></label></div>
 <section><h2 id="gtitle">Partita</h2><div class="scroll"><table id="now"></table></div></section>
 <section><h2>Mappa</h2><div class="legend" id="mlegend"></div><div class="plot" id="map"></div></section>
 <section><h2 id="ctitle"></h2><div class="legend" id="legend"></div><div class="plot" id="chart"></div></section>
-<section><h2>Strategia scelta a ogni decisione</h2><div class="plot" id="gantt"></div></section>
-<section><h2>Risultati</h2><div class="scroll"><table id="summary"></table></div></section>
+<section><h2 id="dtitle"></h2><div class="plot" id="gantt"></div><div class="scroll"><table id="choices"></table></div></section>
+<section><h2>Agente strategico (versione precedente): risultati</h2><div class="scroll"><table id="summary"></table></div></section>
 <section><h2 id="rtitle">Vittorie in training</h2><div class="plot" id="rolling"></div></section>
 <section><h2>Ultime partite finite</h2><div class="scroll"><table id="recent"></table></div></section>
 </main><script>
 const $=id=>document.getElementById(id),NS="http://www.w3.org/2000/svg";let data=null;
 const L={score:"Punteggio",population:"Popolazione",techs:"Tecnologie",cities:"Città",production:"Produzione",force:"Forza militare",gold:"Oro",happiness:"Felicità"};
-const OUT={win:"✔ Vittoria",loss:"✖ Sconfitta",ahead:"Avanti ai punti",behind:"Dietro ai punti"},ROLE={train:"Training",eval:"Agente (valutazione)",baseline:"AI integrata (neutra)",watch:"Partita da guardare"};
+const OUT={win:"✔ Vittoria",loss:"✖ Sconfitta",ahead:"Avanti ai punti",behind:"Dietro ai punti"},ROLE={train:"Training",eval:"Agente (valutazione)",baseline:"AI integrata (neutra)",watch:"Partita da guardare",agent:"Agente completo",teacher:"AI integrata",rl:"Agente completo in addestramento"};
 const role=r=>ROLE[r]||r,num=v=>Number(v).toLocaleString("it-IT"),pct=v=>v==null?"–":Math.round(v*100)+"%";
 function el(p,t,a={},txt){const e=p.namespaceURI===NS||t==="svg"?document.createElementNS(NS,t):document.createElement(t);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;p.append(e);return e}
 function table(t,head,rows){t.replaceChildren();const h=el(el(t,"thead"),"tr");head.forEach(x=>el(h,"th",{scope:"col"},x));const b=el(t,"tbody");rows.forEach(r=>{const tr=el(b,"tr");r.forEach(c=>el(tr,"td",{},c))})}
@@ -64,6 +64,7 @@ function gantt(box,g){box.replaceChildren();if(!g.history.length){el(box,"div",{
  names.forEach((n,i)=>{el(s,"text",{x:0,y:i*rh+18},n);el(s,"line",{x1:l,x2:W-14,y1:(i+1)*rh,y2:(i+1)*rh,stroke:"var(--grid)"})});let prev=0;
  g.history.forEach(h=>{const q=el(s,"rect",{x:X(prev)+1,y:names.indexOf(h.strategy)*rh+5,width:Math.max(2,X(h.turn)-X(prev)-2),height:rh-10,rx:3,fill:"var(--me)"});el(q,"title",{},`Turni ${prev}–${h.turn}: ${h.strategy}${h.war?" (in guerra)":""}`);prev=h.turn});
  [0,.5,1].forEach(f=>el(s,"text",{x:X(g.max_turns*f),y:H-4,"text-anchor":f?f==1?"end":"middle":"start"},(f?"":"turno ")+g.max_turns*f))}
+const KIND={tech:"Tecnologia",freetech:"Tecnologia gratuita",policy:"Politica"};
 const EVAL={rl:"Agente dopo l'RL",imitation:"Agente di sola imitazione",maestro:"AI integrata"},COND={altri:"altre 8 civiltà",king:"difficoltà King"};
 function evalName(l){const [who,...rest]=l.split("_"),c=rest.join("_");return (EVAL[who]||who)+(COND[c]?" · "+COND[c]:" · Roma, Prince")}
 function drawDecisions(d){
@@ -71,7 +72,7 @@ function drawDecisions(d){
  if(d.rl.length)chart($("rl"),d.rl.map(r=>r.games),[{n:"vittorie",c:"var(--me)",v:d.rl.map(r=>r.win_rate)}],{fmt:pct,xname:"partita",ymin:0,ymax:1});
  else $("rl").textContent="Nessun addestramento ancora."}
 function draw(){if(!data)return;drawDecisions(data.decisions);const sel=$("game"),keep=sel.value;
- const opts=data.games.map(g=>[g.tag,role(g.role)+" · ambiente "+g.tag.split("_").pop()]);
+ const opts=[...data.games].sort((a,b)=>!!b.decisions-!!a.decisions).map(g=>[g.tag,role(g.role)+(g.decisions?" · partita ":" (versione precedente) · partita ")+(+g.tag.split("_").pop()+1)]);
  if([...sel.options].map(o=>o.value).join()!==opts.map(o=>o[0]).join()){sel.replaceChildren();opts.forEach(([v,n])=>el(sel,"option",{value:v},n));if(opts.some(o=>o[0]===keep))sel.value=keep;else if(data.games.length)sel.value=data.games.reduce((a,b)=>b.updated>a.updated?b:a).tag}
  const g=data.games.find(x=>x.tag===sel.value);
  if(g){const age=Date.now()/1000-g.updated;$("status").textContent=g.outcome?"Partita finita: "+OUT[g.outcome]:age>120?"Fermo da "+Math.round(age/60)+" min":"In corso, aggiornato "+Math.round(age)+" s fa";
@@ -79,7 +80,10 @@ function draw(){if(!data)return;drawDecisions(data.decisions);const sel=$("game"
  table($("now"),["",...Object.values(L)],[["India (noi)",...Object.keys(L).map(k=>num(g.me[k]))],[g.opponent+" (AI)",...Object.keys(L).map(k=>num(g.opp[k]))]]);
  const m=$("metric").value;$("ctitle").textContent=L[m]+" nel tempo";const ser=[{n:"India (noi)",c:"var(--me)",v:g.history.map(h=>h.me[m])},{n:g.opponent+" (AI)",c:"var(--opp)",v:g.history.map(h=>h.opp[m])}];
  $("legend").replaceChildren();ser.forEach(q=>{const d=el($("legend"),"span");el(d,"span",{class:"key",style:"background:"+q.c});d.append(q.n)});
- chart($("chart"),g.history.map(h=>h.turn),ser,{xmax:g.max_turns,xname:"turno"});drawMap($("map"),g);gantt($("gantt"),g)}
+ chart($("chart"),g.history.map(h=>h.turn),ser,{xmax:g.max_turns,xname:"turno"});drawMap($("map"),g);
+ $("dtitle").textContent=g.decisions?"Ultime decisioni dell'agente":"Strategia scelta a ogni decisione";$("choices").replaceChildren();
+ if(!g.decisions)gantt($("gantt"),g);else if(!g.decisions.length)$("gantt").textContent=g.role==="teacher"?"In questa partita decide tutto l'AI integrata.":"Nessuna decisione ancora.";
+ else{$("gantt").replaceChildren();table($("choices"),["Turno","Decisione","Scelta dell'agente","Avrebbe scelto l'AI integrata"],[...g.decisions].reverse().map(d=>[d.turn,KIND[d.type]||d.type,d.choice,d.teacher===d.choice?"la stessa":d.teacher]))}}
  else $("status").textContent="Nessuna partita: avvia il training strategico";
  table($("summary"),["","Partite","Vittorie","Sconfitte","Avanti ai punti","Dietro ai punti","% vittorie","Quota punteggio"],Object.entries(data.summary).map(([k,s])=>[role(k),s.n,s.win,s.loss,s.ahead,s.behind,pct(s.win_rate),pct(s.share)]));
  $("rtitle").textContent=`Vittorie in training (media delle ultime ${data.window} partite)`;

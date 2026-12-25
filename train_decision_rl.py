@@ -12,6 +12,7 @@ from torch.nn import functional as F
 
 from src.agents.decision_policy import DECISION_TYPES, DecisionPolicy, collate
 from src.utils.game_pool import run_games
+from src.utils.live_view import make_live_view
 
 
 def advantages(values: np.ndarray, outcome: float, lam: float) -> np.ndarray:
@@ -94,7 +95,8 @@ if __name__ == "__main__":
 
     def task(game, seed: int) -> dict:
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"], DECISION_TYPES,
-                                      lambda decision: policy.choose(decision, sample=True))
+                                      lambda decision: policy.choose(decision, sample=True),
+                                      make_live_view(config, game.slot, "rl"), cfg["live"]["turns"])
         return {"game": (decisions, result)}
 
     while time.time() < deadline:

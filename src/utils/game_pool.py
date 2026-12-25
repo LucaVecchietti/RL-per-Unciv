@@ -22,6 +22,7 @@ def run_games(config: dict, seeds: Iterable[int], task: Callable[[DecisionGame, 
         if not hasattr(local, "game"):
             local.game = DecisionGame.from_config(config)
             with lock:
+                local.game.slot = len(games)
                 games.append(local.game)
         for attempt in range(2):
             try:

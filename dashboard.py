@@ -19,10 +19,10 @@ def summarize(rows: list[dict]) -> dict:
             "share": sum(r["share"] for r in rows) / n if n else None}
 
 
-def collect(live_dir: Path) -> dict:
-    """Legge partite in corso e risultati dalla cartella live, ignorando file incompleti."""
+def collect(live_dir: Path, *extra_dirs: Path) -> dict:
+    """Legge partite in corso (anche da `extra_dirs`) e risultati, ignorando file incompleti."""
     games, rows = [], []
-    for path in sorted(live_dir.glob("game_*.json")):
+    for path in sorted(p for folder in (*extra_dirs, live_dir) for p in folder.glob("game_*.json")):
         try:
             games.append(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, json.JSONDecodeError):
@@ -79,7 +79,7 @@ def collect_decisions(data_dir: Path) -> dict:
     return {"rl": rl, "evaluations": evaluations}
 
 
-def make_handler(live_dir: Path, decisions_dir: Path) -> type[BaseHTTPRequestHandler]:
+def make_handler(live_dir: Path, decisions_dir: Path, decisions_live_dir: Path) -> type[BaseHTTPRequestHandler]:
     """Crea l'handler HTTP (sola lettura) per le cartelle indicate."""
 
     class Handler(BaseHTTPRequestHandler):
@@ -90,7 +90,7 @@ def make_handler(live_dir: Path, decisions_dir: Path) -> type[BaseHTTPRequestHan
             if self.path == "/":
                 body, kind = _PAGE.read_bytes(), "text/html; charset=utf-8"
             elif self.path == "/api/state":
-                body, kind = json.dumps({**collect(live_dir), "decisions": collect_decisions(decisions_dir)}).encode(), "application/json"
+                body, kind = json.dumps({**collect(live_dir, decisions_live_dir), "decisions": collect_decisions(decisions_dir)}).encode(), "application/json"
             else:
                 self.send_error(404)
                 return
@@ -114,6 +114,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
-    directories = Path(config["strategic"]["live_dir"]), Path(config["decision"]["data_dir"])
+    directories = [Path(config["strategic"]["live_dir"]), Path(config["decision"]["data_dir"]),
+                   Path(config["decision"]["live"]["dir"])]
     print(f"Dashboard: http://localhost:{args.port}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(*directories)).serve_forever()

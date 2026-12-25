@@ -61,7 +61,10 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **Esito Tappa A** (Prince, India contro Roma, stesse 200 mappe mai viste): RL **150 vinte (75%)**, maestro 98 (49%), imitazione 96 (48%). RL-maestro +26 punti (errore standard 4,1); RL-imitazione +27 (4,8). Totale RL: 1.664 partite.
 - Cosa è cambiato (12 partite RL contro 9 di imitazione): apre sempre con Tradizione completa invece di Libertà; Bronze Working, Steel e Gunpowder prima. Le vittorie per dominio passano da 25 (maestro) a 66, le sconfitte per dominio da 60 a 35.
 - Limiti: un solo avversario (Roma), una sola civiltà (India), una sola difficoltà, mappe piccole; città e unità ancora gestite dal motore. Modello: `models/checkpoints/decision/rl_1664.pt` (solo locale, non versionato).
-- TODO: verificare contro altri avversari e difficoltà; Tappa B (città).
+- **Generalizzazione** (senza altro addestramento): contro 8 civiltà mai affrontate, 160 mappe a Prince, RL 123 vinte (77%), maestro 89 (56%): +21 punti (errore standard 4,3).
+- **King contro Roma, 100 mappe: 0 vinte sia RL sia maestro** (quota punteggio 0,136 e 0,127; sconfitta mediana ai turni 154 e 146). Non è un errore: in `Difficulties.json` a King il rivale usa i bonus propri di "Chieftain", costi -15%, crescita più rapida, una tecnologia e unità extra. Con zero vittorie la ricompensa vittoria/sconfitta non dà segnale: servirà una difficoltà intermedia o una ricompensa più graduale.
+- Dashboard: mappa dal vivo del nuovo agente (`src/utils/live_view.py`, istantanee `M` da `RlSession`), ultime decisioni, `evaluate_decisions.py --watch SECONDI`.
+- TODO: Tappa B (città).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
