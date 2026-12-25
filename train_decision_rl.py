@@ -26,6 +26,13 @@ def advantages(values: np.ndarray, outcome: float, lam: float) -> np.ndarray:
 
 
 @torch.no_grad()
+def predict(policy: DecisionPolicy, inputs: tuple[torch.Tensor, ...], size: int = 512) -> tuple[torch.Tensor, torch.Tensor]:
+    """Come `policy(*inputs)`, ma a blocchi: tutte le decisioni insieme occuperebbero diversi GB."""
+    parts = [policy(*(x[i:i + size] for x in inputs)) for i in range(0, len(inputs[0]), size)]
+    return torch.cat([p[0] for p in parts]), torch.cat([p[1] for p in parts])
+
+
+@torch.no_grad()
 def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: list[tuple[list[dict], dict]],
                 lam: float) -> dict[str, torch.Tensor]:
     """Trasforma le partite giocate nei tensori per l'aggiornamento."""
@@ -42,11 +49,11 @@ def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: list[t
         targets.append(np.clip(values + gain, 0.0, 1.0))
     states, ids, features, mask = collate(encoded)
     action = torch.tensor(actions)
-    old = F.log_softmax(policy(states, ids, features, mask)[0], dim=1)
+    old = F.log_softmax(predict(policy, (states, ids, features, mask))[0], dim=1)
     gain = torch.tensor(np.concatenate(gains), dtype=torch.float32)
     return {"states": states, "ids": ids, "features": features, "mask": mask, "action": action,
             "old": old.gather(1, action[:, None])[:, 0],
-            "reference": F.log_softmax(reference(states, ids, features, mask)[0], dim=1),
+            "reference": F.log_softmax(predict(reference, (states, ids, features, mask))[0], dim=1),
             "gain": (gain - gain.mean()) / (gain.std() + 1e-8),
             "target": torch.tensor(np.concatenate(targets), dtype=torch.float32)}
 

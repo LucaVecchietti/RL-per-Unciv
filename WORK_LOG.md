@@ -72,6 +72,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - I dati del maestro per le città si registrano con tecnologie e politiche giocate da `rl_1664.pt`, cioè nelle situazioni che l'agente incontrerà.
 - Registrate 400 partite (~72% vinte con `rl_1664` + costruzioni del maestro). Imitazione: 78% di accordo (caso 6%).
 - Imitazione delle città su 200 mappe: 130 vinte (65%), contro 75% di `rl_200` (-10 punti, errore standard 4,3) e 49% del maestro (+16, errore standard 4,5). Perde terreno: per la regola di avanzamento non sostituisce ancora le costruzioni del motore.
+- RL città interrotto dopo 192 partite per memoria di sistema esaurita. Causa probabile: `build_batch` valutava ~15.000 decisioni in un solo passaggio (picco misurato 3,2 GB). Ora a blocchi (`predict`): picco 1,3 GB, risultati identici. Ripreso da `rl_city_parziale.pt`.
 - TODO: esito di 90 minuti di RL sulle città (`citta_200`). Dopo: B2 (acquisti, caselle lavorate, annessioni).
 
 ### Motore versionato

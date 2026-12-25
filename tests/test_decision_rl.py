@@ -8,7 +8,7 @@ import torch
 
 from src.agents.decision_policy import CivEncoder, DecisionPolicy, collate
 from tests.test_decisions import VOCABULARY, make_decision
-from train_decision_rl import advantages, build_batch, update
+from train_decision_rl import advantages, build_batch, predict, update
 
 HYPER = {"epochs": 4, "batch_size": 64, "clip": 0.2, "value_weight": 0.5, "reference_weight": 0.0, "max_grad_norm": 0.5}
 
@@ -34,3 +34,10 @@ def test_update_prefers_the_winning_option():
     logits, _ = policy(*collate(
         [policy.encoder.encode(make_decision())]))
     assert logits[0].softmax(0)[1] > 0.8
+
+
+def test_predict_in_blocks_matches_single_pass():
+    policy = DecisionPolicy(CivEncoder(VOCABULARY), hidden=16, embedding=4).eval()
+    inputs = collate([policy.encoder.encode(make_decision(opponent=[i] * 10)) for i in range(5)])
+    for blocks, whole in zip(predict(policy, inputs, size=2), policy(*inputs)):
+        assert torch.allclose(blocks, whole, atol=1e-5)
