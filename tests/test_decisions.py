@@ -5,11 +5,12 @@ import sys
 import pytest
 import torch
 
-from src.agents.decision_policy import DecisionEncoder, DecisionPolicy, collate
+from src.agents.decision_policy import CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, collate
 from src.envs.decision_game import DecisionGame, EngineError
 from src.utils.game_pool import run_games
 
-VOCABULARY = {"techs": [["Agriculture", 0], ["Pottery", 1], ["Mining", 1]], "policies": [["Liberty", 0], ["Honor", 0]]}
+VOCABULARY = {"techs": [["Agriculture", 0], ["Pottery", 1], ["Mining", 1]], "policies": [["Liberty", 0], ["Honor", 0]],
+              "buildings": ["Granary", "Walls"], "units": ["Worker"], "perpetual": ["Science"]}
 
 
 def make_decision(kind="tech", options=(("Pottery", 22), ("Mining", 30)), opponent=None):
@@ -93,7 +94,7 @@ def test_pool_skips_only_failed_games(monkeypatch):
 
 
 def test_encoder_handles_unknown_and_known_opponent():
-    encoder = DecisionEncoder(VOCABULARY)
+    encoder = CivEncoder(VOCABULARY)
     for opponent in (None, [1] * 10):
         state, ids, features = encoder.encode(make_decision(opponent=opponent))
         assert state.shape == (encoder.state_size,)
@@ -104,7 +105,7 @@ def test_encoder_handles_unknown_and_known_opponent():
 
 
 def test_padding_does_not_change_scores_and_is_never_chosen():
-    encoder = DecisionEncoder(VOCABULARY)
+    encoder = CivEncoder(VOCABULARY)
     policy = DecisionPolicy(encoder, hidden=16, embedding=4).eval()
     small = encoder.encode(make_decision())
     large = encoder.encode(make_decision(options=(("Pottery", 1), ("Mining", 2), ("Agriculture", 3))))
@@ -116,7 +117,7 @@ def test_padding_does_not_change_scores_and_is_never_chosen():
 
 def test_policy_can_imitate_and_survives_saving(tmp_path):
     torch.manual_seed(0)
-    encoder = DecisionEncoder(VOCABULARY)
+    encoder = CivEncoder(VOCABULARY)
     policy = DecisionPolicy(encoder, hidden=16, embedding=4)
     decisions = [make_decision(), make_decision("policy", (("Liberty", 0), ("Honor", 0)))]
     batch, target = collate([encoder.encode(d) for d in decisions]), torch.tensor([1, 0])
@@ -128,3 +129,38 @@ def test_policy_can_imitate_and_survives_saving(tmp_path):
     policy.save(tmp_path / "p.pt")
     loaded = DecisionPolicy.load(tmp_path / "p.pt")
     assert [loaded.choose(d) for d in decisions] == [1, 0]
+
+
+def make_build(teacher=0):
+    options = [["Granary", 60, 5, 0, 0, 0, 0, 0] + [0.0, 2.0] + [0.0] * 5, ["Worker", 70, 6, 4] + [0] * 11,
+               ["Science", 0, 0, 5] + [0] * 11]
+    return {**make_decision("build", ()), "options": options, "teacher": teacher,
+            "city": {"name": "Delhi", "stats": [1.0] * 7, "numbers": [3] * 17, "buildings": ["Walls"],
+                     "elsewhere": ["Worker"]}}
+
+
+def test_city_encoder_describes_city_and_options():
+    encoder = CityEncoder(VOCABULARY)
+    state, ids, features = encoder.encode(make_build())
+    assert state.shape == (encoder.state_size,) and ids.tolist() == [0, 2, 3]
+    assert features.shape == (3, encoder.option_features)
+    assert features[:, -1].tolist() == [0.0, 1.0, 0.0]            # in costruzione altrove
+    assert features[:, -7:-1].argmax(axis=1).tolist() == [0, 4, 5]  # genere
+
+
+def test_agent_routes_each_decision_to_its_network(tmp_path):
+    for encoder in (CivEncoder, CityEncoder):
+        DecisionPolicy(encoder(VOCABULARY), hidden=16, embedding=4).save(tmp_path / f"{encoder.domain}.pt")
+    agent = DecisionAgent.load([tmp_path / "civ.pt", tmp_path / "city.pt"])
+    assert agent.types == ["tech", "freetech", "policy", "build"]
+    assert agent.choose(make_build()) in range(3) and agent.choose(make_decision()) in range(2)
+    with pytest.raises(ValueError):
+        DecisionAgent.load([tmp_path / "civ.pt", tmp_path / "civ.pt"])
+
+
+def test_networks_saved_before_domains_existed_still_load(tmp_path):
+    DecisionPolicy(CivEncoder(VOCABULARY), hidden=16, embedding=4).save(tmp_path / "p.pt")
+    data = torch.load(tmp_path / "p.pt", weights_only=True)
+    del data["domain"]
+    torch.save(data, tmp_path / "p.pt")
+    assert DecisionPolicy.load(tmp_path / "p.pt").encoder.domain == "civ"

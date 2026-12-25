@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from src.agents.decision_policy import DecisionEncoder, DecisionPolicy, collate
+from src.agents.decision_policy import CivEncoder, DecisionPolicy, collate
 from tests.test_decisions import VOCABULARY, make_decision
 from train_decision_rl import advantages, build_batch, update
 
@@ -24,7 +24,7 @@ def test_advantages_with_lambda_zero_are_one_step_changes():
 
 def test_update_prefers_the_winning_option():
     torch.manual_seed(0)
-    policy = DecisionPolicy(DecisionEncoder(VOCABULARY), hidden=16, embedding=4).eval()
+    policy = DecisionPolicy(CivEncoder(VOCABULARY), hidden=16, embedding=4).eval()
     reference = copy.deepcopy(policy)
     optimizer = torch.optim.Adam(policy.parameters(), lr=0.003)
     for _ in range(15):

@@ -30,12 +30,13 @@ def test_collect_skips_partial_files(tmp_path):
 
 def test_collect_decisions_joins_restarts_and_skips_broken_files(tmp_path):
     from dashboard import collect_decisions
-    assert collect_decisions(tmp_path / "assente") == {"rl": [], "evaluations": []}
+    assert collect_decisions(tmp_path / "assente") == {"rl": [], "domain": None, "evaluations": []}
     rows = [(1, 64, 0.5), (2, 128, 0.25), (1, 64, 0.75)]
-    (tmp_path / "rl_log.jsonl").write_text(
+    (tmp_path / "rl_log_civ.jsonl").write_text(
         "\n".join(json.dumps({"iteration": i, "games": g, "win_rate": w}) for i, g, w in rows) + "\n{rotto")
     (tmp_path / "eval_rl.json").write_text(json.dumps({"1": {"won": True}, "2": {"won": False}}))
     (tmp_path / "eval_rotto.json").write_text("{")
     state = collect_decisions(tmp_path)
+    assert state["domain"] == "civ"
     assert [r["games"] for r in state["rl"]] == [64, 128, 192]
     assert [(e["label"], e["n"], e["won"], e["win_rate"]) for e in state["evaluations"]] == [("rl", 2, 1, 0.5)]

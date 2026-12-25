@@ -37,6 +37,8 @@ class LiveView:
     def decision(self, decision: dict, action: int) -> None:
         """Registra una scelta dell'agente (mostrata alla prossima istantanea)."""
         name, preferred = decision["options"][action][0], decision["options"][decision["teacher"]][0]
+        if "city" in decision:
+            name, preferred = (f"{decision['city']['name']}: {n}" for n in (name, preferred))
         recent = self._state["decisions"]
         recent.append({"turn": decision["turn"], "type": decision["type"], "choice": name, "teacher": preferred})
         del recent[:-_RECENT_DECISIONS]

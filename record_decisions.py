@@ -1,4 +1,4 @@
-"""Registra le decisioni dell'AI integrata: python record_decisions.py --games 600"""
+"""Registra le decisioni dell'AI integrata: python record_decisions.py --domain city --games 600"""
 
 import argparse
 import gzip
@@ -6,27 +6,40 @@ import json
 import time
 from pathlib import Path
 
+import torch
 import yaml
 
+from src.agents.decision_policy import ENCODERS, DecisionAgent
 from src.utils.game_pool import run_games
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Registrazione delle decisioni del maestro")
     parser.add_argument("--config", default="config/default_config.yaml")
+    parser.add_argument("--domain", choices=list(ENCODERS), default="civ")
+    parser.add_argument("--agent", default="", help="reti già addestrate (separate da virgola) che giocano gli altri ambiti")
     parser.add_argument("--games", type=int, default=600)
     args = parser.parse_args()
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
     cfg = config["decision"]
-    folder = Path(cfg["data_dir"]) / "teacher"
+    torch.set_num_threads(1)
+    recorded = ENCODERS[args.domain].types
+    agent = DecisionAgent.load(p for p in args.agent.split(",") if p)
+    if set(agent.types) & set(recorded):
+        raise SystemExit("l'ambito registrato deve restare al maestro")
+    folder = Path(cfg["data_dir"]) / f"teacher_{args.domain}"
     folder.mkdir(parents=True, exist_ok=True)
     start_seed = cfg["record_seeds_start"]
     seeds = [s for s in range(start_seed, start_seed + args.games) if not (folder / f"{s}.json.gz").exists()]
-    print(f"{args.games - len(seeds)} già registrate, {len(seeds)} da giocare", flush=True)
+    print(f"{args.games - len(seeds)} partite registrate in precedenza, {len(seeds)} da giocare", flush=True)
+
+    def choose(decision: dict) -> int:
+        return decision["teacher"] if decision["type"] in recorded else agent.choose(decision)
 
     def task(game, seed: int) -> dict:
-        decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"])
-        return {"seed": seed, "decisions": decisions, "result": result}
+        decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
+                                      [*recorded, *agent.types], choose)
+        return {"seed": seed, "decisions": [d for d in decisions if d["type"] in recorded], "result": result}
 
     began, wins = time.time(), 0
     for n, (seed, data) in enumerate(run_games(config, seeds, task, cfg["workers"]), 1):

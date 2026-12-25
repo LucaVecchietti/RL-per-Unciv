@@ -1,4 +1,4 @@
-"""Imitazione dell'AI integrata: python train_imitation.py"""
+"""Imitazione dell'AI integrata: python train_imitation.py --domain city"""
 
 import argparse
 import copy
@@ -6,29 +6,36 @@ import gzip
 import json
 from collections import defaultdict
 from pathlib import Path
+from typing import Iterable, Iterator
 
 import numpy as np
 import torch
 import yaml
 from torch.nn import functional as F
 
-from src.agents.decision_policy import DecisionEncoder, DecisionPolicy, collate
+from src.agents.decision_policy import ENCODERS, CivEncoder, DecisionPolicy, collate
 from src.envs.decision_game import DecisionGame
 
 
-def load_games(folder: Path) -> list[dict]:
-    """Legge le partite registrate, in ordine di seed."""
-    games = []
+def load_games(folder: Path) -> Iterator[dict]:
+    """Legge le partite registrate una alla volta, in ordine di seed (tutte insieme riempirebbero la RAM)."""
     for path in sorted(folder.glob("*.json.gz")):
         with gzip.open(path, "rt", encoding="utf-8") as f:
-            games.append(json.load(f))
-    return games
+            yield json.load(f)
 
 
-def prepare(games: list[dict], encoder: DecisionEncoder) -> list[tuple]:
-    """Righe (decisione codificata, scelta del maestro, vittoria, tipo); scarta le scelte obbligate."""
-    return [(encoder.encode(d), d["teacher"], float(g["result"]["won"]), d["type"])
-            for g in games for d in g["decisions"] if len(d["options"]) > 1]
+def prepare(games: Iterable[dict], encoder: CivEncoder) -> list[list[tuple]]:
+    """Per ogni partita, righe (decisione codificata, scelta del maestro, vittoria, tipo); scarta le scelte obbligate."""
+    result = []
+    for game in games:
+        won = float(game["result"]["won"])
+        rows = []
+        for d in game["decisions"]:
+            if len(d["options"]) > 1:
+                state, ids, features = encoder.encode(d)
+                rows.append(((state.astype(np.float16), ids, features.astype(np.float16)), d["teacher"], won, d["type"]))
+        result.append(rows)
+    return result
 
 
 @torch.no_grad()
@@ -51,6 +58,7 @@ def evaluate(policy: DecisionPolicy, rows: list[tuple], batch: int) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Imitazione del maestro")
     parser.add_argument("--config", default="config/default_config.yaml")
+    parser.add_argument("--domain", choices=list(ENCODERS), default="civ")
     args = parser.parse_args()
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
@@ -60,12 +68,12 @@ if __name__ == "__main__":
 
     game = DecisionGame.from_config(config)
     try:
-        encoder = DecisionEncoder(game.vocabulary())
+        encoder = ENCODERS[args.domain](game.vocabulary())
     finally:
         game.close()
-    games = load_games(Path(cfg["data_dir"]) / "teacher")
+    games = prepare(load_games(Path(cfg["data_dir"]) / f"teacher_{args.domain}"), encoder)
     held_out = max(1, int(len(games) * hyper["validation_fraction"]))
-    train, valid = prepare(games[held_out:], encoder), prepare(games[:held_out], encoder)
+    train, valid = [r for g in games[held_out:] for r in g], [r for g in games[:held_out] for r in g]
     print(f"{len(games)} partite, {len(train)} decisioni di training, {len(valid)} di verifica", flush=True)
 
     policy = DecisionPolicy(encoder, **cfg["net"])
@@ -91,6 +99,6 @@ if __name__ == "__main__":
             if stale >= hyper["patience"]:
                 break
     policy.load_state_dict(best_weights)
-    target = Path(cfg["save_dir"]) / "imitation.pt"
+    target = Path(cfg["save_dir"]) / f"imitation_{args.domain}.pt"
     policy.save(target)
     print("salvato in", target)

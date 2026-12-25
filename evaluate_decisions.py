@@ -1,4 +1,4 @@
-"""Partite di valutazione: python evaluate_decisions.py [--model file.pt] [--types tech,freetech,policy] --games 80"""
+"""Partite di valutazione: python evaluate_decisions.py [--model civ.pt,city.pt] --games 80"""
 
 import argparse
 import json
@@ -7,15 +7,14 @@ from pathlib import Path
 import torch
 import yaml
 
-from src.agents.decision_policy import DECISION_TYPES, DecisionPolicy
+from src.agents.decision_policy import DecisionAgent
 from src.utils.game_pool import run_games
 from src.utils.live_view import make_live_view
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Valutazione sulle mappe mai viste")
     parser.add_argument("--config", default="config/default_config.yaml")
-    parser.add_argument("--model", help="senza modello gioca l'AI integrata (riferimento)")
-    parser.add_argument("--types", default=",".join(DECISION_TYPES))
+    parser.add_argument("--model", help="una o più reti separate da virgola; senza, gioca l'AI integrata (riferimento)")
     parser.add_argument("--games", type=int, default=80)
     parser.add_argument("--label", help="nome del file dei risultati")
     parser.add_argument("--opponents", help="avversari separati da virgola, a rotazione sulle mappe (predefinito: config)")
@@ -28,8 +27,8 @@ if __name__ == "__main__":
         config = yaml.safe_load(f)
     cfg = config["decision"]
     torch.set_num_threads(1)
-    policy = DecisionPolicy.load(Path(args.model)) if args.model else None
-    label = args.label or ("guardata" if args.watch else None) or (Path(args.model).stem if args.model else "maestro")
+    policy = DecisionAgent.load(args.model.split(",")) if args.model else None
+    label = args.label or ("guardata" if args.watch else None) or ("+".join(Path(m).stem for m in args.model.split(",")) if args.model else "maestro")
 
     opponents = args.opponents.split(",") if args.opponents else [cfg["opponent"]]
     difficulty = args.difficulty or cfg["difficulty"]
@@ -43,7 +42,7 @@ if __name__ == "__main__":
             _, result = game.play(difficulty, seed, opponent, cfg["max_turns"], **live)
         else:
             _, result = game.play(difficulty, seed, opponent, cfg["max_turns"],
-                                  args.types.split(","), policy.choose, **live)
+                                  policy.types, policy.choose, **live)
         return {**result, "opponent": opponent, "difficulty": difficulty}
 
     first = cfg["eval_seeds_start"]

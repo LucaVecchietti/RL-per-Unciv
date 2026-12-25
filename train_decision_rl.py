@@ -1,4 +1,4 @@
-"""PPO sulle decisioni, a partire dall'imitazione: python train_decision_rl.py --minutes 60"""
+"""PPO sulle decisioni, a partire dall'imitazione: python train_decision_rl.py --domain city --agent civ.pt --minutes 60"""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ import torch
 import yaml
 from torch.nn import functional as F
 
-from src.agents.decision_policy import DECISION_TYPES, DecisionPolicy, collate
+from src.agents.decision_policy import ENCODERS, DecisionAgent, DecisionPolicy, collate
 from src.utils.game_pool import run_games
 from src.utils.live_view import make_live_view
 
@@ -79,25 +79,35 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="RL sulle decisioni")
     parser.add_argument("--config", default="config/default_config.yaml")
     parser.add_argument("--minutes", type=float, default=60)
-    parser.add_argument("--start", help="modello di partenza (predefinito: imitation.pt)")
+    parser.add_argument("--start", help="modello di partenza (predefinito: imitation_<ambito>.pt)")
+    parser.add_argument("--domain", choices=list(ENCODERS), default="civ", help="ambito da addestrare")
+    parser.add_argument("--agent", default="", help="reti (separate da virgola) che giocano gli altri ambiti, senza cambiare")
     args = parser.parse_args()
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
     cfg, hyper = config["decision"], config["decision"]["rl"]
     folder = Path(cfg["save_dir"])
-    reference = DecisionPolicy.load(folder / "imitation.pt")
-    policy = DecisionPolicy.load(Path(args.start) if args.start else folder / "imitation.pt")
+    imitation = folder / f"imitation_{args.domain}.pt"
+    reference = DecisionPolicy.load(imitation)
+    policy = DecisionPolicy.load(Path(args.start) if args.start else imitation)
+    trained = policy.encoder.types
+    others = DecisionAgent.load(p for p in args.agent.split(",") if p)
+    if set(others.types) & set(trained):
+        raise SystemExit("--agent contiene una rete dell'ambito da addestrare")
     optimizer = torch.optim.Adam(policy.parameters(), lr=hyper["learning_rate"])
-    log = Path(cfg["data_dir"]) / "rl_log.jsonl"
+    log = Path(cfg["data_dir"]) / f"rl_log_{args.domain}.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng()
     deadline, iteration, played, won = time.time() + args.minutes * 60, 0, 0, 0
 
+    def choose(decision: dict) -> int:
+        return policy.choose(decision, sample=True) if decision["type"] in trained else others.choose(decision)
+
     def task(game, seed: int) -> dict:
-        decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"], DECISION_TYPES,
-                                      lambda decision: policy.choose(decision, sample=True),
+        decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
+                                      [*trained, *others.types], choose,
                                       make_live_view(config, game.slot, "rl"), cfg["live"]["turns"])
-        return {"game": (decisions, result)}
+        return {"game": ([d for d in decisions if d["type"] in trained], result)}
 
     while time.time() < deadline:
         iteration += 1
@@ -115,4 +125,4 @@ if __name__ == "__main__":
         print({k: round(v, 3) for k, v in row.items()}, flush=True)
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
-        policy.save(folder / "rl_latest.pt")
+        policy.save(folder / f"rl_{args.domain}_latest.pt")

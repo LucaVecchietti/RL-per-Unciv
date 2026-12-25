@@ -50,12 +50,15 @@ def collect(live_dir: Path, *extra_dirs: Path) -> dict:
 
 
 def collect_decisions(data_dir: Path) -> dict:
-    """Agente completo: andamento dell'RL e valutazioni (anche in corso), le più recenti prima."""
-    rl, evaluations = [], []
+    """Agente completo: andamento dell'ultimo RL e valutazioni (anche in corso), le più recenti prima."""
+    rl, evaluations, lines, domain = [], [], [], None
     try:
-        lines = (data_dir / "rl_log.jsonl").read_text(encoding="utf-8").splitlines()
+        latest = max(data_dir.glob("rl_log_*.jsonl"), key=lambda p: p.stat().st_mtime, default=None)
+        if latest:
+            lines = latest.read_text(encoding="utf-8").splitlines()
+            domain = latest.stem.removeprefix("rl_log_")
     except OSError:
-        lines = []
+        pass
     games, previous = 0, 0
     for line in lines:
         try:
@@ -76,7 +79,7 @@ def collect_decisions(data_dir: Path) -> dict:
         evaluations.append({"label": path.stem.removeprefix("eval_"), "n": len(results), "won": won,
                             "win_rate": won / len(results) if results else None, "updated": updated})
     evaluations.sort(key=lambda e: e["updated"], reverse=True)
-    return {"rl": rl, "evaluations": evaluations}
+    return {"rl": rl, "domain": domain, "evaluations": evaluations}
 
 
 def make_handler(live_dir: Path, decisions_dir: Path, decisions_live_dir: Path) -> type[BaseHTTPRequestHandler]:

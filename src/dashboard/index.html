@@ -19,7 +19,7 @@ svg text{fill:var(--ink2);font-size:12px}.tip{position:absolute;top:0;pointer-ev
 </style></head><body><main>
 <header><h1>Unciv RL</h1></header>
 <section><h2>Agente completo: valutazioni su mappe mai viste</h2><div class="scroll"><table id="evals"></table></div></section>
-<section><h2>Agente completo: vittorie durante l'RL (a ogni aggiornamento)</h2><div class="plot" id="rl"></div></section>
+<section><h2 id="rltitle">Agente completo: vittorie durante l'RL</h2><div class="plot" id="rl"></div></section>
 <header><h2 style="margin:0">Partita dal vivo</h2><span id="status">In attesa dei dati…</span></header>
 <div class="filters"><label>Partita <select id="game"></select></label><label>Grafico <select id="metric">
 <option value="score">Punteggio</option><option value="population">Popolazione</option><option value="techs">Tecnologie</option><option value="cities">Città</option><option value="production">Produzione</option><option value="force">Forza militare</option><option value="gold">Oro</option><option value="happiness">Felicità</option></select></label></div>
@@ -64,11 +64,13 @@ function gantt(box,g){box.replaceChildren();if(!g.history.length){el(box,"div",{
  names.forEach((n,i)=>{el(s,"text",{x:0,y:i*rh+18},n);el(s,"line",{x1:l,x2:W-14,y1:(i+1)*rh,y2:(i+1)*rh,stroke:"var(--grid)"})});let prev=0;
  g.history.forEach(h=>{const q=el(s,"rect",{x:X(prev)+1,y:names.indexOf(h.strategy)*rh+5,width:Math.max(2,X(h.turn)-X(prev)-2),height:rh-10,rx:3,fill:"var(--me)"});el(q,"title",{},`Turni ${prev}–${h.turn}: ${h.strategy}${h.war?" (in guerra)":""}`);prev=h.turn});
  [0,.5,1].forEach(f=>el(s,"text",{x:X(g.max_turns*f),y:H-4,"text-anchor":f?f==1?"end":"middle":"start"},(f?"":"turno ")+g.max_turns*f))}
-const KIND={tech:"Tecnologia",freetech:"Tecnologia gratuita",policy:"Politica"};
-const EVAL={rl:"Agente dopo l'RL",imitation:"Agente di sola imitazione",maestro:"AI integrata"},COND={altri:"altre 8 civiltà",king:"difficoltà King"};
+const KIND={tech:"Tecnologia",freetech:"Tecnologia gratuita",policy:"Politica",build:"Costruzione"};
+const DOMAIN={civ:"tecnologie e politiche",city:"città"};
+const EVAL={citta:"Agente con le città, dopo l'RL",cittaimit:"Agente con le città, sola imitazione",rl:"Agente dopo l'RL (tecnologie e politiche)",imitation:"Agente di sola imitazione",maestro:"AI integrata"},COND={altri:"altre 8 civiltà",king:"difficoltà King"};
 function evalName(l){const [who,...rest]=l.split("_"),c=rest.join("_");return (EVAL[who]||who)+(COND[c]?" · "+COND[c]:" · Roma, Prince")}
 function drawDecisions(d){
  table($("evals"),["Chi gioca","Partite","Vinte","% vittorie","Ultima partita"],d.evaluations.map(e=>[evalName(e.label),e.n,e.won,pct(e.win_rate),new Date(e.updated*1000).toLocaleString("it-IT",{dateStyle:"short",timeStyle:"short"})]));
+ if(d.domain)$("rltitle").textContent=`Vittorie durante l'RL · ${DOMAIN[d.domain]||d.domain}`;
  if(d.rl.length)chart($("rl"),d.rl.map(r=>r.games),[{n:"vittorie",c:"var(--me)",v:d.rl.map(r=>r.win_rate)}],{fmt:pct,xname:"partita",ymin:0,ymax:1});
  else $("rl").textContent="Nessun addestramento ancora."}
 function draw(){if(!data)return;drawDecisions(data.decisions);const sel=$("game"),keep=sel.value;

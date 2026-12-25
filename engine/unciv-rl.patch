@@ -12,14 +12,17 @@ index 4785621fed4d1ea3b510ab09c56dad236c07c6bc..a4fcd0c5a61eccdebb4ffff2e426eef5
          "implementation"("com.badlogicgames.gdx:gdx-tools:$gdxVersion") {
 diff --git a/core/src/com/unciv/logic/automation/RlDecider.kt b/core/src/com/unciv/logic/automation/RlDecider.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..bd9940adc48d1ba6023f54e2441c2abea0c2b2f9
+index 0000000000000000000000000000000000000000..c8a0c66e19bfc80119558e2f6f3a862d4c7c9995
 --- /dev/null
 +++ b/core/src/com/unciv/logic/automation/RlDecider.kt
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,18 @@
 +package com.unciv.logic.automation
 +
++import com.unciv.logic.city.City
 +import com.unciv.logic.civilization.Civilization
++import com.unciv.models.ruleset.IConstruction
 +import com.unciv.models.stats.INamed
++import com.unciv.models.stats.Stats
 +
 +/**
 + * RL: punto di decisione. Dove l'automazione sta per scegliere, elenca le opzioni legali e la scelta
@@ -27,12 +30,25 @@ index 0000000000000000000000000000000000000000..bd9940adc48d1ba6023f54e2441c2abe
 + */
 +interface RlDecider {
 +    fun <T : INamed> choose(type: String, civInfo: Civilization, options: List<T>, teacher: T): T
++
++    /** Cosa costruire in [city]. [effects]: variazione stimata delle rese della città per ogni edificio. */
++    fun chooseConstruction(city: City, options: List<IConstruction>, teacher: IConstruction, effects: Map<String, Stats>): IConstruction
 +}
 diff --git a/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt b/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
-index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..ce09e5b51113f0c1b47a4c3db4cb097cea1c411c 100644
+index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..d645bc9226330583e14c73ce285f077f812af237 100644
 --- a/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
-@@ -98,7 +98,13 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
+@@ -36,6 +36,9 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
+     private val city = cityConstructions.city
+     private val civInfo = city.civ
+ 
++    /** RL: effetto grezzo di ogni edificio sulle rese, prima dei pesi dell'automazione. */
++    private val rlEffects = HashMap<String, Stats>()
++
+     private val relativeCostEffectiveness = ArrayList<ConstructionChoice>()
+     private val cityState = city.state
+     private val cityStats = city.cityStats
+@@ -98,7 +101,13 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
          val extraAiModifier = if (civInfo.isAI() && choice is INonPerpetualConstruction)
              choice.getWeightForAiDecision(GameContext(civInfo, city))
          else 1f
@@ -46,6 +62,51 @@ index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..ce09e5b51113f0c1b47a4c3db4cb097c
 +        choices.add(ConstructionChoice(choice, choiceModifier * extraAiModifier * rlModifier,
              cityConstructions.getRemainingWork(choice.name), cityConstructions.productionForConstruction(choice.name)))
      }
+ 
+@@ -126,7 +135,7 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
+             addMilitaryUnitChoice()
+         }
+ 
+-        val chosenConstruction: IConstruction =
++        val teacherConstruction: IConstruction =
+             if (relativeCostEffectiveness.isEmpty()) { // choose one of the special constructions instead
+                 // add science!
+                 when {
+@@ -138,6 +147,7 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
+                 }
+             } else { relativeCostEffectiveness.maxBy { (it.choiceModifier / it.remainingWork.coerceAtLeast(1)).coerceAtLeast(0f) }.choice }
+             //TODO: All bad things are build anyways at the moment, maybe let's stop doing that and chose perpetual construction instead
++        val chosenConstruction = civInfo.rlDecider?.takeIf { !city.isPuppet }?.let { rlChoose(it, teacherConstruction) } ?: teacherConstruction
+ 
+         // Do not notify while in resistance (you can't do anything about it) - still notify for puppets ("annex already!")
+         // Also do not notify while city screen open - might be a buying spree, not helpful
+@@ -157,6 +167,19 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
+         )
+     }
+ 
++    /** RL: tutte le costruzioni legali, non solo quelle che l'automazione prende in considerazione. */
++    private fun rlChoose(decider: com.unciv.logic.automation.RlDecider, teacher: IConstruction): IConstruction {
++        val ruleset = city.getRuleset()
++        val buildings = ruleset.buildings.values.filter { it.isBuildable(cityConstructions) }
++        val options = buildings + ruleset.units.values.filter { it.isBuildable(cityConstructions) } +
++            PerpetualConstruction.perpetualConstructionsMap.values.filter { it.isBuildable(cityConstructions) }
++        val localUniqueCache = LocalUniqueCache()
++        for (building in buildings) rlEffects.getOrPut(building.name) {
++            getStatDifferenceFromBuilding(building.name, localUniqueCache).also { it.add(getBuildingStatsFromUniques(building, it)) }
++        }
++        return decider.chooseConstruction(city, options, teacher, rlEffects)
++    }
++
+     private fun addMilitaryUnitChoice() {
+         if (!isAtWar && !cityIsOverAverageProduction) return // don't make any military units here. Infrastructure first!
+         // There is a risk however, that these cities run out of things to build, and start to construct nothing
+@@ -346,6 +369,7 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
+     private fun applyBuildingStats(building: Building, localUniqueCache: LocalUniqueCache): Float {
+         val buildingStats = getStatDifferenceFromBuilding(building.name, localUniqueCache)
+         buildingStats.add(getBuildingStatsFromUniques(building, buildingStats))
++        if (civInfo.rlDecider != null) rlEffects[building.name] = buildingStats.clone()
+ 
+         buildingStats.food *= 3
  
 diff --git a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
 index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..5c15ffa446e29f7f79aeba93b08f626dcff03f37 100644
@@ -585,22 +646,30 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..6f86a1409513aef9168c43c914dd8766
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..461bd0f0d38a0d8d98af30aecce891b29c44ada8
+index 0000000000000000000000000000000000000000..40fb22839208edc2ad87b39019f03afe57a543c8
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,172 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
 +import com.unciv.logic.GameInfo
 +import com.unciv.logic.automation.RlDecider
++import com.unciv.logic.city.City
 +import com.unciv.logic.civilization.Civilization
 +import com.unciv.logic.civilization.PlayerType
 +import com.unciv.logic.civilization.managers.TurnManager
++import com.unciv.models.ruleset.Building
++import com.unciv.models.ruleset.IConstruction
++import com.unciv.models.ruleset.PerpetualConstruction
 +import com.unciv.models.ruleset.Policy
 +import com.unciv.models.ruleset.Ruleset
 +import com.unciv.models.ruleset.tech.Technology
++import com.unciv.models.ruleset.unique.UniqueType
++import com.unciv.models.ruleset.unit.BaseUnit
 +import com.unciv.models.stats.INamed
++import com.unciv.models.stats.Stat
++import com.unciv.models.stats.Stats
 +import com.unciv.ui.screens.victoryscreen.RankingType
 +import java.io.BufferedReader
 +
@@ -617,12 +686,23 @@ index 0000000000000000000000000000000000000000..461bd0f0d38a0d8d98af30aecce891b2
 +
 +    class Aborted : Exception("abort")
 +
-+    override fun <T : INamed> choose(type: String, civInfo: Civilization, options: List<T>, teacher: T): T {
++    override fun <T : INamed> choose(type: String, civInfo: Civilization, options: List<T>, teacher: T): T =
++        ask(type, options, teacher) { teacherIndex ->
++            describe(type, civInfo, options.map { "[${quote(it.name)},${cost(civInfo, it)}]" }, teacherIndex, "")
++        }
++
++    override fun chooseConstruction(city: City, options: List<IConstruction>, teacher: IConstruction, effects: Map<String, Stats>): IConstruction =
++        ask("build", options, teacher) { teacherIndex ->
++            describe("build", city.civ, options.map { describeConstruction(city, it, effects[it.name]) }, teacherIndex,
++                ",\"city\":" + describeCity(city))
++        }
++
++    private fun <T : INamed> ask(type: String, options: List<T>, teacher: T, description: (Int) -> String): T {
 +        val recording = agentTypes.isEmpty()
 +        if (!recording && type !in agentTypes) return teacher
 +        val teacherIndex = options.indexOfFirst { it.name == teacher.name }
 +        check(teacherIndex >= 0) { "scelta del maestro ${teacher.name} assente dalle opzioni ($type)" }
-+        println((if (recording) "D " else "Q ") + describe(type, civInfo, options, teacherIndex))
++        println((if (recording) "D " else "Q ") + description(teacherIndex))
 +        if (recording) return teacher
 +        System.out.flush()
 +        val answer = reader.readLine() ?: throw Aborted()
@@ -674,7 +754,7 @@ index 0000000000000000000000000000000000000000..461bd0f0d38a0d8d98af30aecce891b2
 +        if (reader.readLine() != "go") throw Aborted()
 +    }
 +
-+    private fun describe(type: String, civ: Civilization, options: List<INamed>, teacher: Int): String {
++    private fun describe(type: String, civ: Civilization, options: List<String>, teacher: Int, extra: String): String {
 +        val opponent = game.civilizations.first { it.isMajorCiv() && it != civ }
 +        val known = civ.knows(opponent)
 +        val income = civ.stats.statsForNextTurn
@@ -685,8 +765,44 @@ index 0000000000000000000000000000000000000000..461bd0f0d38a0d8d98af30aecce891b2
 +            "\"me\":${ranking(civ)},\"opp\":${if (known) ranking(opponent) else "null"}," +
 +            "\"income\":${perTurn.map { it.toInt() }},\"culture\":$culture," +
 +            "\"techs\":${civ.tech.techsResearched.map { quote(it) }},\"policies\":${civ.policies.getAdoptedPolicies().map { quote(it) }}," +
-+            "\"options\":${options.map { "[${quote(it.name)},${cost(civ, it)}]" }},\"teacher\":$teacher}"
++            "\"options\":$options,\"teacher\":$teacher$extra}"
 +    }
++
++    /** Nome, lavoro rimanente, turni, genere, forza, forza a distanza, difese della città (vita, forza), effetto sulle rese (ordine di Stat). */
++    private fun describeConstruction(city: City, option: IConstruction, effect: Stats?): String {
++        val kind = when {
++            option is Building -> if (option.isWonder) 1 else if (option.isNationalWonder) 2 else 0
++            option is BaseUnit -> if (option.isMilitary) 3 else 4
++            else -> 5
++        }
++        val unit = option as? BaseUnit
++        val building = option as? Building
++        val numbers = listOf(city.cityConstructions.getRemainingWork(option.name), city.cityConstructions.turnsToConstruction(option.name), kind,
++            unit?.strength ?: 0, unit?.rangedStrength ?: 0, building?.cityHealth ?: 0, building?.cityStrength?.toInt() ?: 0)
++        return "[${quote(option.name)}," + (numbers + Stat.entries.map { rounded(effect?.get(it) ?: 0f) }).joinToString(",") + "]"
++    }
++
++    private fun describeCity(city: City): String {
++        val civ = city.civ
++        val stats = city.cityStats.currentCityStats
++        val units = civ.units.getCivUnits().toList()
++        val enemy = game.civilizations.first { it.isMajorCiv() && it != civ }
++        val center = city.getCenterTile()
++        // solo città avversarie già scoperte
++        val distance = enemy.cities.filter { it.getCenterTile().isExplored(civ) }.minOfOrNull { it.getCenterTile().aerialDistanceTo(center) } ?: -1
++        val numbers = listOf<Number>(city.population.population, city.population.foodStored, city.population.getFoodToNextPopulation(),
++            if (city.isCapital()) 1 else 0, if (city.isCoastal()) 1 else 0, city.health, 200 + city.cityConstructions.getBuiltBuildings().sumOf { it.cityHealth }, city.getStrength().toInt(),
++            rounded(civ.cities.map { it.cityStats.currentCityStats.production }.average().toFloat()), distance,
++            center.getTilesInDistance(4).count { it.militaryUnit?.civ == civ },
++            center.getTilesInDistance(4).count { tile -> tile.militaryUnit?.let { it.civ == enemy && tile.isVisible(civ) } == true },
++            units.count { it.isMilitary() }, units.count { it.cache.hasUniqueToBuildImprovements }, units.count { it.cache.hasUniqueToCreateWaterImprovements },
++            units.count { it.hasUnique(UniqueType.FoundCity) }, civ.stats.getUnitSupplyDeficit())
++        val elsewhere = civ.cities.filter { it != city }.map { quote(it.cityConstructions.currentConstructionName()) }
++        return "{\"name\":${quote(city.name)},\"stats\":${Stat.entries.map { rounded(stats[it]) }},\"numbers\":$numbers," +
++            "\"buildings\":${city.cityConstructions.getBuiltBuildings().map { quote(it.name) }.toList()},\"elsewhere\":$elsewhere}"
++    }
++
++    private fun rounded(value: Float) = if (value.isFinite()) kotlin.math.round(value * 10) / 10 else 0f
 +
 +    /** Punteggio, popolazione, cibo, produzione, oro, territorio, forza, felicità, tecnologie, politiche (ordine di RankingType). */
 +    private fun ranking(civ: Civilization) = RankingType.entries.map { civ.getStatForRanking(it) }.toString()
@@ -700,7 +816,9 @@ index 0000000000000000000000000000000000000000..461bd0f0d38a0d8d98af30aecce891b2
 +        fun vocabulary(ruleset: Ruleset): String {
 +            val techs = ruleset.technologies.values.map { "[${quote(it.name)},${it.column!!.columnNumber}]" }
 +            val policies = ruleset.policies.values.map { p: Policy -> "[${quote(p.name)},${ruleset.eras[p.branch.era]!!.eraNumber}]" }
-+            return "{\"techs\":$techs,\"policies\":$policies}"
++            fun names(items: Iterable<INamed>) = items.map { quote(it.name) }.toString()
++            return "{\"techs\":$techs,\"policies\":$policies,\"buildings\":${names(ruleset.buildings.values)}," +
++                "\"units\":${names(ruleset.units.values)},\"perpetual\":${names(PerpetualConstruction.perpetualConstructionsMap.values)}}"
 +        }
 +    }
 +}

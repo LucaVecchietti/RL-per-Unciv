@@ -66,6 +66,12 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Dashboard: mappa dal vivo del nuovo agente (`src/utils/live_view.py`, istantanee `M` da `RlSession`), ultime decisioni, `evaluate_decisions.py --watch SECONDI`.
 - TODO: Tappa B (città).
 
+### Tappa B1 — costruzioni delle città (in corso)
+- Motore: `RlDecider.chooseConstruction`, decisione `build` con tutte le costruzioni legali (~18 opzioni, 220-330 decisioni a partita), costo, turni, difese ed effetto stimato sulle rese. Restano al motore: ordine di addestrare coloni (`trainSettler`), acquisti, città fantoccio.
+- Python: una rete per ambito (`CivEncoder`, `CityEncoder`, `DecisionAgent`); `--domain`, `--agent` e più modelli in `--model`. Dati spostati in `logs/decisions/teacher_<ambito>`, log RL in `rl_log_<ambito>.jsonl`, imitazione in `imitation_<ambito>.pt`.
+- I dati del maestro per le città si registrano con tecnologie e politiche giocate da `rl_1664.pt`, cioè nelle situazioni che l'agente incontrerà.
+- TODO: 400 partite, imitazione, confronto su 200 mappe con `rl_200` (75%), poi RL. Dopo: B2 (acquisti, caselle lavorate, annessioni).
+
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
 
