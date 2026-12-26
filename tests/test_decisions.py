@@ -166,10 +166,11 @@ def test_networks_saved_before_domains_existed_still_load(tmp_path):
     assert DecisionPolicy.load(tmp_path / "p.pt").encoder.domain == "civ"
 
 
-def make_purchase(kind="buygold", places=((3,) * 14,)):
+def make_purchase(kind="buygold", places=((3,) * 19,)):
     options = [["Nothing", -1, 7] + [0] * 17, ["Granary", 0, 0, 50, 1] + [0] * 8 + [0.0, 2.0] + [0.0] * 5,
                ["Tile", 0, 6, 100, 0, 0, 0, 0, 0, 0, 2, 3, 1] + [1.0] * 7]
     return {**make_decision(kind, ()), "options": options, "reserves": [200, 400, 2, 1, 0, 0],
+            "religion": [3, 1, 2, 0, 0, 0, 1, 0, 50],
             "places": [list(p) for p in places]}
 
 
@@ -180,8 +181,8 @@ def test_buy_encoder_describes_purchases():
     assert features.shape == (3, encoder.option_features)
     assert features[:, 0].tolist() == [0.0, 0.25, 0.5]              # costo rispetto all'oro disponibile
     assert features[:, 1].tolist() == [0.0, 1.0, 0.0]               # già in costruzione
-    assert features[0, -14:].tolist() == [0.0] * 14                 # "non comprare" non ha città
-    assert (features[1:, -14:] > 0).all()
+    assert features[0, -19:].tolist() == [0.0] * 19                 # "non comprare" non ha città
+    assert (features[1:, -19:] > 0).all()
     assert encoder.encode(make_purchase("buyfaith"))[2][:, 0].tolist() == [0.0, 0.125, 0.25]
 
 

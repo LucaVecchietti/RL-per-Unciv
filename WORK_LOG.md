@@ -86,7 +86,11 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Aggiornamento RL: decisioni ridotte appena finita la partita (`compact`) e unite solo a piccoli blocchi. Picco misurato circa 1 GB con 25.200 decisioni di acquisto.
 - La stessa mappa giocata due volte con lo stesso JAR dà esiti diversi: il motore usa anche numeri casuali non legati al seed.
 - Restano al motore: potenziamento delle unità (Tappa D), regali alle città-stato (Tappa F).
-- TODO: 400 partite registrate, imitazione, RL, prova sulle 200 mappe (`acquistiimit_200`, `acquisti_200`).
+- Prima imitazione (400 partite): accordo 98% oro e 93% fede, ma quasi sempre la scelta è "non comprare". Sui soli acquisti veri (60 partite tenute da parte): oro 90% indovinati, fede 35% (59% saltati).
+- Prova di quella rete sulle 200 mappe (`acquistiimit_200`): **150 vinte (75%)**, 0 punti rispetto a `citta_200` (errore standard 4,1), +26 sul maestro (4,4).
+- Causa probabile degli acquisti di fede saltati: la rete non vedeva lo stato della religione. Aggiunti `describeReligion` (9 numeri) e 5 numeri per città; registrazione e imitazione da rifare. Dati e rete precedenti conservati con il suffisso `_senza_religione` (la rete non è più caricabile con il codice attuale).
+- Corretto: la valutazione si interrompeva con `PermissionError` se la dashboard leggeva i risultati durante il salvataggio (Windows). Ora `src/utils/files.py` riprova; nessuna partita persa.
+- TODO: imitazione con la religione, RL sugli acquisti, prova sulle 200 mappe (`acquisti_200`).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

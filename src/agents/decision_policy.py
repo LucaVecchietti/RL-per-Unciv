@@ -13,8 +13,10 @@ _CITY_NUMBERS = 17    # numeri descrittivi della città (RlSession.describeCity)
 _CONSTRUCTION_KINDS = 6
 _PURCHASE_KINDS = 8    # generi di acquisto (RlSession.describePurchase)
 _RESOURCES = 4         # nessuna, bonus, strategica, lusso
-_PLACE_NUMBERS = 14    # descrizione della città in cui si compra (RlSession.describePlace)
+_PLACE_NUMBERS = 19    # descrizione della città in cui si compra (RlSession.describePlace)
 _RESERVES = 6          # riserve di oro e fede, unità possedute
+_RELIGION = 9          # stato della religione (RlSession.describeReligion), il primo numero è la fase
+_RELIGION_STATES = 6
 
 Encoded = tuple[np.ndarray, np.ndarray, np.ndarray]
 
@@ -118,14 +120,15 @@ class BuyEncoder(CivEncoder):
     @property
     def state_size(self) -> int:
         """Dimensione del vettore di stato."""
-        return self._scalars + len(self.types) + len(self.known) + _RESERVES
+        return self._scalars + len(self.types) + len(self.known) + _RESERVES + _RELIGION_STATES + _RELIGION - 1
 
     def encode(self, decision: dict) -> Encoded:
         """Restituisce (stato, indici delle opzioni, caratteristiche delle opzioni)."""
         kind = np.array([float(decision["type"] == name) for name in self.types], dtype=np.float32)
         state = np.concatenate([
             *self._civ_state(decision), kind, _owned(self.known, decision["techs"] + decision["policies"]),
-            _squash(decision["reserves"])])
+            _squash(decision["reserves"]), np.eye(_RELIGION_STATES, dtype=np.float32)[decision["religion"][0]],
+            _squash(decision["religion"][1:])])
         options = decision["options"]
         ids = np.array([self.index[o[0]] for o in options], dtype=np.int64)
         values = np.array([o[1:] for o in options], dtype=np.float32)

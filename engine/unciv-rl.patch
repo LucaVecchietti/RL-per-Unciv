@@ -875,10 +875,10 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..6f86a1409513aef9168c43c914dd8766
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..62bd4a7d711e5a0a83eba55697ad64a151f0080e
+index 0000000000000000000000000000000000000000..6a47dc43d4f0b66c1c032ac498a2c545c8c5e368
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,264 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
@@ -940,7 +940,7 @@ index 0000000000000000000000000000000000000000..62bd4a7d711e5a0a83eba55697ad64a1
 +                units.count { it.cache.hasUniqueToBuildImprovements }, units.count { it.hasUnique(UniqueType.FoundCity) },
 +                civInfo.stats.getUnitSupplyDeficit())
 +            describe(type, civInfo, options.map { describePurchase(it, cities) }, teacher,
-+                ",\"reserves\":$reserves,\"places\":${cities.map { describePlace(it) }}")
++                ",\"reserves\":$reserves,\"religion\":${describeReligion(civInfo)},\"places\":${cities.map { describePlace(it) }}")
 +        }
 +    }
 +
@@ -1065,11 +1065,35 @@ index 0000000000000000000000000000000000000000..62bd4a7d711e5a0a83eba55697ad64a1
 +        return "[${quote(name)}," + (numbers + Stat.entries.map { rounded(option.effect?.get(it) ?: 0f) }).joinToString(",") + "]"
 +    }
 +
-+    /** Città in cui si compra: popolazione, capitale, vita, forza, distanza dal rivale, unità proprie e nemiche vicine, rese. */
++    /**
++     * Stato della religione (0-5, ordine di ReligionState), religioni ancora fondabili, città senza la nostra, unità che la diffondono,
++     * che tolgono le eresie, che proteggono; città santa: nostra, protetta; massimo svantaggio di pressione tra le nostre città.
++     */
++    private fun describeReligion(civ: Civilization): List<Int> {
++        val manager = civ.religionManager
++        val units = civ.units.getCivUnits().toList()
++        val without = if (manager.religion == null) emptyList() else civ.cities.filter { it.religion.getMajorityReligion() != manager.religion }
++        val holyCity = manager.getHolyCity()?.takeIf { it.civ == civ }
++        return listOf(manager.religionState.ordinal, manager.remainingFoundableReligions(), without.size,
++            units.count { it.hasUnique(UniqueType.CanSpreadReligion) }, units.count { it.hasUnique(UniqueType.CanRemoveHeresy) },
++            units.count { it.hasUnique(UniqueType.PreventSpreadingReligion) }, if (holyCity != null) 1 else 0,
++            if (holyCity?.religion?.isProtectedByInquisitor() == true) 1 else 0,
++            without.maxOfOrNull { it.religion.getPressureDeficit(manager.religion!!.name) } ?: 0)
++    }
++
++    /**
++     * Città in cui si compra: popolazione, capitale, vita, forza, distanza dal rivale, unità proprie e nemiche vicine, religione prevalente
++     * nostra, religione prevalente altrui, città santa della nostra religione, svantaggio di pressione, centro occupato da un civile, rese.
++     */
 +    private fun describePlace(city: City): String {
 +        val stats = city.cityStats.currentCityStats
++        val ours = city.civ.religionManager.religion
++        val majority = city.religion.getMajorityReligion()
 +        val numbers = listOf<Number>(city.population.population, if (city.isCapital()) 1 else 0, city.health, city.getStrength().toInt(),
-+            enemyDistance(city), nearbyUnits(city, own = true), nearbyUnits(city, own = false))
++            enemyDistance(city), nearbyUnits(city, own = true), nearbyUnits(city, own = false),
++            if (ours != null && majority == ours) 1 else 0, if (majority != null && majority != ours) 1 else 0,
++            if (ours != null && city.isHolyCityOf(ours.name)) 1 else 0, if (ours != null) city.religion.getPressureDeficit(ours.name) else 0,
++            if (city.getCenterTile().civilianUnit != null) 1 else 0)
 +        return (numbers + Stat.entries.map { rounded(stats[it]) }).toString()
 +    }
 +

@@ -8,6 +8,7 @@ import torch
 import yaml
 
 from src.agents.decision_policy import DecisionAgent
+from src.utils.files import write_atomic
 from src.utils.game_pool import run_games
 from src.utils.live_view import make_live_view
 
@@ -54,9 +55,7 @@ if __name__ == "__main__":
     seeds = [seed for seed in range(first, first + args.games) if seed not in results]
     for seed, result in run_games(config, seeds, task, 1 if args.watch else cfg["workers"]):
         results[seed] = result
-        temporary = out.with_suffix(".tmp")  # salvataggio a ogni partita: un'interruzione non perde nulla
-        temporary.write_text(json.dumps(results), encoding="utf-8")
-        temporary.replace(out)
+        write_atomic(out, json.dumps(results))  # a ogni partita: un'interruzione non perde nulla
     wins = sum(r["won"] for r in results.values())
     draws = sum(not r["winner"] for r in results.values())
     print(f"{label}: {wins} vinte, {len(results) - wins - draws} perse, {draws} senza vincitore; salvato in {out}")
