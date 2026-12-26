@@ -125,6 +125,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Controllo: il maestro che gioca le unità attraverso l'elenco di opzioni vince 3 partite su 6; 9 scelte su 20.633 senza opzione corrispondente. Il giro 0 (200 partite varie) dà la misura vera, da confrontare con il 25% di `maestro_vari`.
 - Aggiunte all'agente pattuglie aeree e bombe atomiche. Restano al motore: paracadute, regali di unità, coordinamento delle scorte.
 - Dati e rete precedenti: `teacher_unit_senza_scopi`, `imitation_manage_soglie_piatte.pt`.
+- Dashboard: anche le partite di registrazione trasmettono la mappa dal vivo (`record_decisions.py`, voce "Registrazione (rete e AI integrata)"). Prima si vedevano solo valutazioni e RL.
 - TODO: leggere `gestione3_200` e `unita2_200`; RL congiunto su partite varie con ciò che viene adottato.
 
 ### Motore versionato

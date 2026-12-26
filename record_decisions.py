@@ -12,6 +12,7 @@ import yaml
 
 from src.agents.decision_policy import ENCODERS, DecisionAgent
 from src.utils.game_pool import run_games
+from src.utils.live_view import make_live_view
 from src.utils.scenarios import make_scenario
 
 if __name__ == "__main__":
@@ -60,6 +61,7 @@ if __name__ == "__main__":
 
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
                                       [*requested, *agent.types], choose,
+                                      make_live_view(config, game.slot, "record"), cfg["live"]["turns"],
                                       scenario=make_scenario(cfg["scenarios"], seed) if args.varied else None)
         kept = {}
         for d in domains:

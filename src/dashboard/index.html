@@ -33,7 +33,7 @@ svg text{fill:var(--ink2);font-size:12px}.tip{position:absolute;top:0;pointer-ev
 </main><script>
 const $=id=>document.getElementById(id),NS="http://www.w3.org/2000/svg";let data=null;
 const L={score:"Punteggio",population:"Popolazione",techs:"Tecnologie",cities:"Città",production:"Produzione",force:"Forza militare",gold:"Oro",happiness:"Felicità"};
-const OUT={win:"✔ Vittoria",loss:"✖ Sconfitta",ahead:"Avanti ai punti",behind:"Dietro ai punti"},ROLE={train:"Training",eval:"Agente (valutazione)",baseline:"AI integrata (neutra)",watch:"Partita da guardare",agent:"Agente completo",teacher:"AI integrata",rl:"Agente completo in addestramento"};
+const OUT={win:"✔ Vittoria",loss:"✖ Sconfitta",ahead:"Avanti ai punti",behind:"Dietro ai punti"},ROLE={train:"Training",eval:"Agente (valutazione)",baseline:"AI integrata (neutra)",watch:"Partita da guardare",agent:"Agente completo",teacher:"AI integrata",rl:"Agente completo in addestramento",record:"Registrazione (rete e AI integrata)"};
 const role=r=>ROLE[r]||r,num=v=>Number(v).toLocaleString("it-IT"),pct=v=>v==null?"–":Math.round(v*100)+"%";
 function el(p,t,a={},txt){const e=p.namespaceURI===NS||t==="svg"?document.createElementNS(NS,t):document.createElement(t);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;p.append(e);return e}
 function table(t,head,rows){t.replaceChildren();const h=el(el(t,"thead"),"tr");head.forEach(x=>el(h,"th",{scope:"col"},x));const b=el(t,"tbody");rows.forEach(r=>{const tr=el(b,"tr");r.forEach(c=>el(tr,"td",{},c))})}
