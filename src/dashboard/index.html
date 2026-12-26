@@ -58,7 +58,7 @@ function drawMap(box,g){box.replaceChildren();$("mlegend").replaceChildren();con
  m.cities.forEach(c=>{const [cx,cy]=P(c[0],c[1]);el(s,"polygon",{points:hex(cx,cy,.62),fill:OWN[c[4]],stroke:"var(--surface)","stroke-width":.14,"pointer-events":"none"})});
  units.forEach(([cx,cy,o,mil])=>mil?el(s,"circle",{cx:cx-.42,cy:cy+.4,r:.3,fill:OWN[o],stroke:"#fff","stroke-width":.1,"pointer-events":"none"}):el(s,"rect",{x:cx+.18,y:cy+.16,width:.46,height:.46,fill:OWN[o],stroke:"#fff","stroke-width":.1,"pointer-events":"none"}));
  m.cities.forEach(c=>{const [cx,cy]=P(c[0],c[1]);el(s,"text",{x:cx,y:cy-.75,"text-anchor":"middle",class:"city","pointer-events":"none"},(c[5]?"★ ":"")+c[2]+" "+c[3])});
- const L=$("mlegend");[["India (noi)",OWN[1]],[g.opponent+" (AI)",OWN[2]]].forEach(([n,c])=>{const d=el(L,"span");el(d,"span",{class:"sw",style:"background:"+c});d.append(n)});el(L,"span",{},"⬢ città con popolazione · ★ capitale · ● unità militare · ■ unità civile")}
+ const L=$("mlegend");[[(g.nation||"India")+" (noi)",OWN[1]],[g.opponent+" (AI)",OWN[2]]].forEach(([n,c])=>{const d=el(L,"span");el(d,"span",{class:"sw",style:"background:"+c});d.append(n)});el(L,"span",{},"⬢ città con popolazione · ★ capitale · ● unità militare · ■ unità civile")}
 function gantt(box,g){box.replaceChildren();if(!g.history.length){el(box,"div",{class:"empty"},"Nessuna decisione ancora.");return}
  const names=[...new Set(g.history.map(h=>h.strategy))],W=Math.max(320,box.clientWidth),l=96,rh=26,H=names.length*rh+22,X=v=>l+v/g.max_turns*(W-l-14),s=el(box,"svg",{viewBox:`0 0 ${W} ${H}`,height:H,role:"img","aria-label":"Strategie per turno"});
  names.forEach((n,i)=>{el(s,"text",{x:0,y:i*rh+18},n);el(s,"line",{x1:l,x2:W-14,y1:(i+1)*rh,y2:(i+1)*rh,stroke:"var(--grid)"})});let prev=0;
@@ -79,8 +79,8 @@ function draw(){if(!data)return;drawDecisions(data.decisions);const sel=$("game"
  const g=data.games.find(x=>x.tag===sel.value);
  if(g){const age=Date.now()/1000-g.updated;$("status").textContent=g.outcome?"Partita finita: "+OUT[g.outcome]:age>120?"Fermo da "+Math.round(age/60)+" min":"In corso, aggiornato "+Math.round(age)+" s fa";
  $("gtitle").textContent=`Turno ${g.turn} di ${g.max_turns} · ${g.war?"in guerra":"in pace"} · ${g.strategy?"strategia "+g.strategy+" ·":""} ${g.difficulty} · mappa ${g.map_seed}`;
- table($("now"),["",...Object.values(L)],[["India (noi)",...Object.keys(L).map(k=>num(g.me[k]))],[g.opponent+" (AI)",...Object.keys(L).map(k=>num(g.opp[k]))]]);
- const m=$("metric").value;$("ctitle").textContent=L[m]+" nel tempo";const ser=[{n:"India (noi)",c:"var(--me)",v:g.history.map(h=>h.me[m])},{n:g.opponent+" (AI)",c:"var(--opp)",v:g.history.map(h=>h.opp[m])}];
+ table($("now"),["",...Object.values(L)],[[(g.nation||"India")+" (noi)",...Object.keys(L).map(k=>num(g.me[k]))],[g.opponent+" (AI)",...Object.keys(L).map(k=>num(g.opp[k]))]]);
+ const m=$("metric").value;$("ctitle").textContent=L[m]+" nel tempo";const ser=[{n:(g.nation||"India")+" (noi)",c:"var(--me)",v:g.history.map(h=>h.me[m])},{n:g.opponent+" (AI)",c:"var(--opp)",v:g.history.map(h=>h.opp[m])}];
  $("legend").replaceChildren();ser.forEach(q=>{const d=el($("legend"),"span");el(d,"span",{class:"key",style:"background:"+q.c});d.append(q.n)});
  chart($("chart"),g.history.map(h=>h.turn),ser,{xmax:g.max_turns,xname:"turno"});drawMap($("map"),g);
  $("dtitle").textContent=g.decisions?"Ultime decisioni dell'agente":"Strategia scelta a ogni decisione";$("choices").replaceChildren();

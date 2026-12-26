@@ -92,15 +92,18 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Corretto: la valutazione si interrompeva con `PermissionError` se la dashboard leggeva i risultati durante il salvataggio (Windows). Ora `src/utils/files.py` riprova; nessuna partita persa.
 - Imitazione con lo stato della religione (400 partite nuove): sui soli acquisti veri fede 76% indovinati (prima 35%), oro 88% (prima 90%).
 - Registrazione interrotta una volta per memoria di sistema esaurita, ripresa dalle 81 partite salve. Causa trovata con un registro della memoria: `run_games` conservava tutte le partite finite (processo Python oltre 2 GB dopo circa 300 partite). Corretto in `game_pool.py`, con test.
-- TODO: RL sugli acquisti (90 minuti, in corso) e prova sulle 200 mappe (`acquisti_200`).
+- RL sugli acquisti: 1.152 partite (88 dei 90 minuti, poi fermato dal sistema per poca memoria con 3,5 GB liberi: causa non chiarita). Vittorie 74%, senza crescita visibile; la rete si è allontanata pochissimo dall'imitazione (KL 0,02).
+- **Esito Tappa B2**: `acquisti_200` 149 vinte su 200 (74,5%), -0,5 punti rispetto a `citta_200` (errore standard 4,0), +25,5 sul maestro (4,6). Adottata: nessuna perdita misurabile, nessun guadagno. Modello `rl_buy_1152.pt` (solo locale).
 
-### Tappa B3 e scenari vari (in preparazione)
+### Tappa B3 e scenari vari (in corso)
 - Obiettivo precisato dall'utente: partita intera su qualsiasi mappa e dimensione, con civiltà diverse; proseguire senza conferme tra le tappe.
 - `src/utils/scenarios.py` e `decision.scenarios`: civiltà, avversari, tipo e dimensione della mappa ricavati dal seed; opzione `--varied` in registrazione, RL e valutazione.
 - `ManageEncoder` (ambito `manage`): coloni, difesa, città conquistate, annessioni, demolizioni, vendite, orientamento dei cittadini.
-- Motore (`RlCities.kt`, più avversari in `RlSession`, parametri di `play`): scritto ma NON ancora compilato né provato, per non togliere memoria all'RL in corso. La patch verrà aggiornata dopo la compilazione.
+- Motore: `RlCities.kt`, più avversari in `RlSession`, parametri di `play`. Compilato e provato su tutte le dimensioni. Partite complete: Tiny 27 s, Medium 33 s, Large 67 s, Huge con 11 rivali 106 s; RAM della JVM fino a circa 770 MB su Huge (limite portato a 900 MB).
+- Le reti possono ricevere civiltà, rivali e mappa (`DecisionPolicy.extended`): nuovi ingressi con peso zero, scelte invariate finché non si addestra.
+- `train_decision_rl.py --domain civ,city,buy,manage`: RL su più ambiti insieme, ogni partita addestra tutte le reti. Provato in piccolo su partite vere.
 - Limite noto: i cittadini si governano con l'orientamento della città, non casella per casella.
-- TODO: compilare, provare su tutte le dimensioni (tempo e memoria), misurare l'agente attuale su scenari vari, registrare e addestrare `manage`.
+- TODO: `maestro_vari` e `acquisti_vari` (120 partite varie), registrazione e imitazione di `manage`, RL congiunto su partite varie; poi le unità.
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

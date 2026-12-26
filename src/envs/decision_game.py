@@ -19,9 +19,10 @@ class DecisionGame:
     """Un processo JVM che gioca partite complete; riavviato da solo se muore."""
 
     def __init__(self, jar_path: str, java_path: str = "java", java_options: Optional[list[str]] = None,
-                 timeout: float = 180) -> None:
+                 timeout: float = 180, nations: Optional[list[str]] = None) -> None:
         self._command = [java_path, *(java_options or []), "-jar", jar_path, "--server"]
         self._timeout = timeout
+        self._nations = nations
         self._process: Optional[subprocess.Popen] = None
         self.slot = 0  # numero della JVM quando se ne usano più insieme
 
@@ -30,12 +31,14 @@ class DecisionGame:
         """Costruisce il gioco dalle sezioni `decision` e `unciv` del config."""
         unciv = config.get("unciv", {})
         return cls(config["decision"]["jar_path"], unciv.get("java_path", "java"),
-                   unciv.get("java_options"), config["decision"]["timeout"])
+                   unciv.get("java_options"), config["decision"]["timeout"],
+                   config["decision"].get("scenarios", {}).get("nations"))
 
     def vocabulary(self) -> dict:
-        """Elenco stabile di tecnologie e politiche del ruleset."""
+        """Elenchi stabili del ruleset, più le civiltà del config."""
         self._send("vocab")
-        return json.loads(self._read(("V ",))[2:])
+        names = json.loads(self._read(("V ",))[2:])
+        return {**names, "nations": self._nations} if self._nations else names
 
     def play(self, difficulty: str, seed: int, opponent: str, max_turns: int,
              types: Iterable[str] = (), choose: Optional[Chooser] = None,
@@ -62,7 +65,11 @@ class DecisionGame:
         self._send(f"play {difficulty} {seed} {opponent} {max_turns} {','.join(types) or '-'}"
                    + (f" {live_turns if live else 0} {setting}" if setting else f" {live_turns}" if live else ""))
         if live:
-            live.start(seed, difficulty, opponent, max_turns)
+            if scenario:
+                rival = scenario.opponents[0] if len(scenario.opponents) == 1 else f"Primo di {len(scenario.opponents)} rivali"
+                live.start(seed, difficulty, rival, max_turns, scenario.nation, f"{scenario.map_type}, {scenario.map_size}")
+            else:
+                live.start(seed, difficulty, opponent, max_turns)
         decisions: list[dict] = []
         while True:
             line = self._read(("D ", "Q ", "E ", "M "))

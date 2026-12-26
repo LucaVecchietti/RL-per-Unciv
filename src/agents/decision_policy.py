@@ -11,6 +11,7 @@ RANKING_SIZE = 10
 _STATS = 7            # rese di una città (ordine di Stat nel motore)
 _CITY_NUMBERS = 17    # numeri descrittivi della città (RlSession.describeCity)
 _CONSTRUCTION_KINDS = 6
+_WORLD = 6            # rivali e mappa (RlSession.describe)
 _PURCHASE_KINDS = 8    # generi di acquisto (RlSession.describePurchase)
 _RESOURCES = 4         # nessuna, bonus, strategica, lusso
 _PLACE_NUMBERS = 19    # descrizione della città in cui si compra (RlSession.describePlace)
@@ -49,9 +50,21 @@ class CivEncoder:
         self.level = np.array([level for _, level in entries], dtype=np.float32) / 10.0
 
     @property
+    def setting_size(self) -> int:
+        """Dimensione di `_setting`: 0 per le reti nate per il solo duello, che non hanno l'elenco delle civiltà."""
+        return _WORLD + len(self.vocabulary["nations"]) if "nations" in self.vocabulary else 0
+
+    def _setting(self, decision: dict) -> list[np.ndarray]:
+        """In che partita siamo: rivali, mappa e civiltà. Sempre in coda allo stato (vedi `DecisionPolicy.extended`)."""
+        if "nations" not in self.vocabulary:
+            return []
+        nations = {name: i for i, name in enumerate(self.vocabulary["nations"])}
+        return [_squash(decision["world"]), _owned(nations, [decision["nation"]])]
+
+    @property
     def state_size(self) -> int:
         """Dimensione del vettore di stato."""
-        return self._scalars + len(self.types) + len(self.index)
+        return self._scalars + len(self.types) + len(self.index) + self.setting_size
 
     def _civ_state(self, decision: dict) -> list[np.ndarray]:
         if decision["type"] not in self.types:
@@ -66,7 +79,7 @@ class CivEncoder:
         """Restituisce (stato, indici delle opzioni, caratteristiche delle opzioni)."""
         kind = np.array([float(decision["type"] == name) for name in self.types], dtype=np.float32)
         state = np.concatenate([*self._civ_state(decision), kind,
-                                _owned(self.index, decision["techs"] + decision["policies"])])
+                                _owned(self.index, decision["techs"] + decision["policies"]), *self._setting(decision)])
         ids = np.array([self.index[name] for name, _ in decision["options"]], dtype=np.int64)
         costs = _squash([cost for _, cost in decision["options"]])
         return state, ids, np.stack([costs, self.level[ids]], axis=1)
@@ -88,7 +101,7 @@ class CityEncoder(CivEncoder):
     @property
     def state_size(self) -> int:
         """Dimensione del vettore di stato."""
-        return self._scalars + len(self.known) + _STATS + _CITY_NUMBERS + 2 * len(self.index)
+        return self._scalars + len(self.known) + _STATS + _CITY_NUMBERS + 2 * len(self.index) + self.setting_size
 
     def encode(self, decision: dict) -> Encoded:
         """Restituisce (stato, indici delle opzioni, caratteristiche delle opzioni)."""
@@ -96,7 +109,7 @@ class CityEncoder(CivEncoder):
         state = np.concatenate([
             *self._civ_state(decision), _owned(self.known, decision["techs"] + decision["policies"]),
             _squash(city["stats"]), _squash(city["numbers"]),
-            _owned(self.index, city["buildings"]), _owned(self.index, city["elsewhere"])])
+            _owned(self.index, city["buildings"]), _owned(self.index, city["elsewhere"]), *self._setting(decision)])
         ids = np.array([self.index[o[0]] for o in options], dtype=np.int64)
         values = np.array([o[1:] for o in options], dtype=np.float32)
         kinds = np.eye(_CONSTRUCTION_KINDS, dtype=np.float32)[values[:, 2].astype(int)]
@@ -120,7 +133,7 @@ class BuyEncoder(CivEncoder):
     @property
     def state_size(self) -> int:
         """Dimensione del vettore di stato."""
-        return self._scalars + len(self.types) + len(self.known) + _RESERVES + _RELIGION_STATES + _RELIGION - 1
+        return self._scalars + len(self.types) + len(self.known) + _RESERVES + _RELIGION_STATES + _RELIGION - 1 + self.setting_size
 
     def encode(self, decision: dict) -> Encoded:
         """Restituisce (stato, indici delle opzioni, caratteristiche delle opzioni)."""
@@ -128,7 +141,7 @@ class BuyEncoder(CivEncoder):
         state = np.concatenate([
             *self._civ_state(decision), kind, _owned(self.known, decision["techs"] + decision["policies"]),
             _squash(decision["reserves"]), np.eye(_RELIGION_STATES, dtype=np.float32)[decision["religion"][0]],
-            _squash(decision["religion"][1:])])
+            _squash(decision["religion"][1:]), *self._setting(decision)])
         options = decision["options"]
         ids = np.array([self.index[o[0]] for o in options], dtype=np.int64)
         values = np.array([o[1:] for o in options], dtype=np.float32)
@@ -152,7 +165,6 @@ class ManageEncoder(CivEncoder):
     actions = ("Nothing", "Puppet", "Annex", "Raze", "Liberate", "NoFocus", "FoodFocus", "ProductionFocus", "GoldFocus",
                "ScienceFocus", "CultureFocus", "FaithFocus", "GoldGrowthFocus", "ProductionGrowthFocus")
     _numbers = 9     # numeri propri di un'opzione: il significato dipende dal tipo, i mancanti valgono 0
-    _world = 6       # rivali e mappa (RlSession.describe)
     option_features = _numbers + _PLACE_NUMBERS + len(types)
 
     def __init__(self, vocabulary: dict) -> None:
@@ -163,7 +175,7 @@ class ManageEncoder(CivEncoder):
     @property
     def state_size(self) -> int:
         """Dimensione del vettore di stato."""
-        return self._scalars + len(self.types) + len(self.known) + self._world + _PLACE_NUMBERS
+        return self._scalars + len(self.types) + len(self.known) + _WORLD + _PLACE_NUMBERS + self.setting_size
 
     def encode(self, decision: dict) -> Encoded:
         """Restituisce (stato, indici delle opzioni, caratteristiche delle opzioni)."""
@@ -171,7 +183,7 @@ class ManageEncoder(CivEncoder):
         nowhere = [0] * _PLACE_NUMBERS
         state = np.concatenate([
             *self._civ_state(decision), kind, _owned(self.known, decision["techs"] + decision["policies"]),
-            _squash(decision["world"]), _squash(decision["place"] or nowhere)])
+            _squash(decision["world"]), _squash(decision["place"] or nowhere), *self._setting(decision)])
         options = decision["options"]
         ids = np.array([self.index[o[0]] for o in options], dtype=np.int64)
         numbers = np.zeros((len(options), self._numbers), dtype=np.float32)
@@ -226,6 +238,21 @@ class DecisionPolicy(nn.Module):
         if sample:
             return int(torch.distributions.Categorical(logits=logits[0]).sample())
         return int(logits[0].argmax())
+
+    def extended(self, vocabulary: dict) -> "DecisionPolicy":
+        """
+        Copia che riceve anche la descrizione della partita (civiltà, rivali, mappa).
+
+        I nuovi ingressi sono in coda allo stato e partono con peso zero: finché non si addestra, le scelte non cambiano.
+        """
+        merged = {**vocabulary, **self.encoder.vocabulary}
+        policy = DecisionPolicy(type(self.encoder)(merged), **self.sizes)
+        weights = {k: v.clone() for k, v in self.state_dict().items()}
+        old, new = weights["trunk.0.weight"], torch.zeros_like(policy.trunk[0].weight)
+        new[:, :old.shape[1]] = old
+        weights["trunk.0.weight"] = new
+        policy.load_state_dict(weights)
+        return policy.eval()
 
     def save(self, path: Path) -> None:
         """Salva pesi, dimensioni, ambito e vocabolario."""

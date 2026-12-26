@@ -10,12 +10,144 @@ index 4785621fed4d1ea3b510ab09c56dad236c07c6bc..a4fcd0c5a61eccdebb4ffff2e426eef5
          "implementation"("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop")
  
          "implementation"("com.badlogicgames.gdx:gdx-tools:$gdxVersion") {
+diff --git a/core/src/com/unciv/logic/automation/Automation.kt b/core/src/com/unciv/logic/automation/Automation.kt
+index 8980cfb254e02100280cbe034b56d743fdc3d19a..4e3cef8a19e87bdcf29993cdf2f884a2bb2ad640 100644
+--- a/core/src/com/unciv/logic/automation/Automation.kt
++++ b/core/src/com/unciv/logic/automation/Automation.kt
+@@ -183,6 +183,9 @@ object Automation {
+         return yieldStats.values.sum()
+     }
+ 
++    /** RL: unità che [tryTrainMilitaryUnit] metterebbe in produzione. */
++    fun rlMilitaryUnit(city: City): String? = chooseMilitaryUnit(city, city.civ.gameInfo.ruleset.units.values.asSequence())?.name
++
+     fun tryTrainMilitaryUnit(city: City) {
+         if (city.isPuppet) return
+         if ((city.cityConstructions.getCurrentConstruction() as? BaseUnit)?.isMilitary == true)
+diff --git a/core/src/com/unciv/logic/automation/RlCities.kt b/core/src/com/unciv/logic/automation/RlCities.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..25c4d14eaeacd5897e51e45abdde7072722ba337
+--- /dev/null
++++ b/core/src/com/unciv/logic/automation/RlCities.kt
+@@ -0,0 +1,112 @@
++package com.unciv.logic.automation
++
++import com.unciv.logic.city.City
++import com.unciv.logic.city.CityFocus
++import com.unciv.logic.civilization.Civilization
++import com.unciv.models.ruleset.unique.LocalUniqueCache
++import com.unciv.models.ruleset.unique.UniqueType
++import com.unciv.models.ruleset.unit.BaseUnit
++import com.unciv.models.stats.Stat
++
++/** RL: opzione di una decisione generica. [city]: città a cui si riferisce, se diversa da quella della decisione; [numbers]: descrizione. */
++class RlOption(val name: String, val city: City? = null, val numbers: List<Number> = emptyList())
++
++/** RL: decisioni sulle città diverse da costruzioni e acquisti. Ogni funzione applica la scelta dell'agente. */
++object RlCities {
++    private const val NOTHING = "Nothing"
++    /** Turni tra due revisioni delle scelte che non hanno un momento preciso (orientamento, vendite, annessioni). */
++    private const val REVIEW_TURNS = 10
++
++    private fun City.isReviewTurn() = (civ.gameInfo.turns + civ.cities.indexOf(this)) % REVIEW_TURNS == 0
++
++    /** Mettere in produzione un colono, e dove. [teacher]: città scelta dall'automazione, null = nessun colono. */
++    fun trainSettler(civ: Civilization, decider: RlDecider, teacher: Pair<City, BaseUnit>?) {
++        val founders = civ.gameInfo.ruleset.units.values.filter { it.isCityFounder() && it.isBuildable(civ) }
++        val choices = civ.cities.filter { !it.isPuppet && !it.isInResistance() }.mapNotNull { city ->
++            val unit = founders.filter { it.isBuildable(city.cityConstructions) }.minByOrNull { it.cost } ?: return@mapNotNull null
++            if (city.cityConstructions.currentConstructionName() == unit.name) null else city to unit
++        }
++        if (choices.isEmpty()) return
++        val options = listOf(RlOption(NOTHING)) + choices.map { (city, unit) ->
++            RlOption(unit.name, city, listOf(city.cityConstructions.getRemainingWork(unit.name), city.cityConstructions.turnsToConstruction(unit.name)))
++        }
++        val index = decider.chooseOption("settler", civ, null, options, choices.indexOfFirst { it.first == teacher?.first } + 1)
++        if (index > 0) choices[index - 1].let { (city, unit) -> city.cityConstructions.setCurrentConstruction(unit.name) }
++    }
++
++    /** Città danneggiata o esercito debole: interrompere la produzione per un'unità militare? Restituisce vero se è stata cambiata. */
++    fun trainDefender(city: City, decider: RlDecider): Boolean {
++        val constructions = city.cityConstructions
++        if (city.isPuppet || (constructions.getCurrentConstruction() as? BaseUnit)?.isMilitary == true) return false
++        val units = city.getRuleset().units.values.filter { it.isMilitary && it.isBuildable(constructions) }
++        if (units.isEmpty()) return false
++        val options = listOf(RlOption(NOTHING)) + units.map {
++            RlOption(it.name, null, listOf(constructions.getRemainingWork(it.name), constructions.turnsToConstruction(it.name), it.strength, it.rangedStrength, it.movement))
++        }
++        val index = decider.chooseOption("defend", city.civ, city, options, units.indexOfFirst { it.name == Automation.rlMilitaryUnit(city) } + 1)
++        if (index > 0) constructions.setCurrentConstruction(units[index - 1].name)
++        return index > 0
++    }
++
++    /** Cosa fare di una città appena conquistata. [teacher]: nome dell'azione dell'automazione. */
++    fun conquer(civ: Civilization, city: City, decider: RlDecider, teacher: String) {
++        val mayAnnex = !civ.hasUnique(UniqueType.MayNotAnnexCities)
++        val founder = city.foundingCivObject
++        val names = buildList {
++            add("Puppet")
++            if (mayAnnex) add("Annex")
++            if (city.canBeDestroyed(justCaptured = true)) add("Raze")
++            if (founder != null && founder != civ && founder != city.civ && !civ.isAtWarWith(founder)) add("Liberate")
++        }
++        val chosen = names[decider.chooseOption("conquest", civ, city, names.map { RlOption(it) }, names.indexOf(teacher).coerceAtLeast(0))]
++        if (chosen == "Liberate") return city.liberateCity(civ)
++        city.puppetCity(civ)
++        if (chosen != "Puppet" && mayAnnex) city.annexCity()
++        if (chosen == "Raze") city.isBeingRazed = true
++    }
++
++    /** Città fantoccio: tenerla così o annetterla. Città in demolizione: continuare o fermarsi. */
++    fun reviewStatus(city: City, decider: RlDecider, teacherAnnexes: Boolean) {
++        if (!city.isReviewTurn() || city.isInResistance()) return
++        if (city.isBeingRazed) {
++            if (decider.chooseOption("raze", city.civ, city, listOf(RlOption("Raze"), RlOption(NOTHING)), 0) == 1) city.isBeingRazed = false
++        } else if (city.isPuppet && !city.civ.hasUnique(UniqueType.MayNotAnnexCities)) {
++            if (decider.chooseOption("annex", city.civ, city, listOf(RlOption(NOTHING), RlOption("Annex")), if (teacherAnnexes) 1 else 0) == 1) city.annexCity()
++        }
++    }
++
++    /** Orientamento dei cittadini (caselle lavorate e specialisti). Ogni opzione porta le rese che la città avrebbe. */
++    fun chooseFocus(city: City, decider: RlDecider) {
++        if (city.isPuppet || city.isInResistance() || !city.isReviewTurn()) return
++        val current = city.getCityFocus()
++        val choices = CityFocus.entries.filter { it.tableEnabled && it != CityFocus.Manual }
++        val options = choices.map { focus ->
++            city.setCityFocus(focus)
++            city.reassignPopulation()
++            val stats = city.cityStats.currentCityStats
++            RlOption(focus.name, null, listOf(if (focus == current) 1 else 0, city.population.specialistAllocations.values.sum()) + Stat.entries.map { stats[it] })
++        }
++        // la descrizione della città va calcolata con l'orientamento attuale
++        city.setCityFocus(current)
++        city.reassignPopulation()
++        val chosen = choices[decider.chooseOption("focus", city.civ, city, options, choices.indexOf(CityFocus.NoFocus))]
++        if (chosen == current) return
++        city.setCityFocus(chosen)
++        city.reassignPopulation()
++    }
++
++    /** Vendere un edificio della città (al massimo uno per turno, come da regole). */
++    fun sellBuilding(city: City, decider: RlDecider) {
++        if (city.isPuppet || city.isInResistance() || city.hasSoldBuildingThisTurn || !city.isReviewTurn()) return
++        val buildings = city.cityConstructions.getBuiltBuildings()
++            .filter { it.isSellable() && !city.civ.civConstructions.hasFreeBuilding(city, it) }.toList()
++        if (buildings.isEmpty()) return
++        val cache = LocalUniqueCache()
++        val options = listOf(RlOption(NOTHING)) + buildings.map { building ->
++            val stats = building.getStats(city, cache)
++            RlOption(building.name, null, listOf(city.getGoldForSellingBuilding(building.name), building.maintenance) + Stat.entries.map { stats[it] })
++        }
++        val index = decider.chooseOption("sell", city.civ, city, options, 0)
++        if (index > 0) city.sellBuilding(buildings[index - 1])
++    }
++}
 diff --git a/core/src/com/unciv/logic/automation/RlDecider.kt b/core/src/com/unciv/logic/automation/RlDecider.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..d8ae0fb2ddb798b264fe9ce75bbae5601d78e467
+index 0000000000000000000000000000000000000000..0384e6bf4cabd0b3b5e911c95256d398a8f57d96
 --- /dev/null
 +++ b/core/src/com/unciv/logic/automation/RlDecider.kt
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,28 @@
 +package com.unciv.logic.automation
 +
 +import com.unciv.logic.city.City
@@ -37,6 +169,9 @@ index 0000000000000000000000000000000000000000..d8ae0fb2ddb798b264fe9ce75bbae560
 +
 +    /** Cosa costruire in [city]. [effects]: variazione stimata delle rese della città per ogni edificio. */
 +    fun chooseConstruction(city: City, options: List<IConstruction>, teacher: IConstruction, effects: Map<String, Stats>): IConstruction
++
++    /** Decisione generica: indice scelto in [options]. [city]: città a cui si riferisce, null = tutta la civiltà. */
++    fun chooseOption(type: String, civInfo: Civilization, city: City?, options: List<RlOption>, teacher: Int): Int
 +
 +    /** Quale acquisto fare con [stat]; restituisce l'indice in [options] (la prima è sempre "non comprare"). */
 +    fun choosePurchase(civInfo: Civilization, stat: Stat, options: List<RlPurchase>, teacher: Int): Int
@@ -196,10 +331,18 @@ index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..4e5a609f0d713441caed904daa07f656
          buildingStats.food *= 3
  
 diff --git a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
-index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..5c15ffa446e29f7f79aeba93b08f626dcff03f37 100644
+index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e2f8bb3018db09ebc04e2384680f32be5737c07e 100644
 --- a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
-@@ -258,7 +258,8 @@ object NextTurnAutomation {
+@@ -2,6 +2,7 @@ package com.unciv.logic.automation.civilization
+ 
+ import com.unciv.UncivGame
+ import com.unciv.logic.automation.Automation
++import com.unciv.logic.automation.RlCities
+ import com.unciv.logic.automation.ThreatLevel
+ import com.unciv.logic.automation.Timers.Companion.timeThis
+ import com.unciv.logic.automation.unit.CivilianUnitAutomation
+@@ -258,7 +259,8 @@ object NextTurnAutomation {
                  it.any { it.getWeightForAiDecision(stateForConditionals) > 0 }
              } ?: costs.last()
              val chosenTech = mostExpensiveTechs.randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
@@ -209,7 +352,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..5c15ffa446e29f7f79aeba93b08f626d
          }
          if (civInfo.tech.techsToResearch.isEmpty()) {
              val costs = getGroupedResearchableTechs()
-@@ -277,7 +278,8 @@ object NextTurnAutomation {
+@@ -277,7 +279,8 @@ object NextTurnAutomation {
                      (cheapestTechs + techsAdvanced).randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
                  }
  
@@ -219,7 +362,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..5c15ffa446e29f7f79aeba93b08f626d
          }
      }
  
-@@ -341,7 +343,11 @@ object NextTurnAutomation {
+@@ -341,7 +344,11 @@ object NextTurnAutomation {
                  else targetBranch.policies.filter { civInfo.policies.isAdoptable(it) }
                      .randomWeighted { it.getWeightForAiDecision(civInfo.state) }
  
@@ -232,35 +375,91 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..5c15ffa446e29f7f79aeba93b08f626d
          }
      }
  
-@@ -587,7 +593,11 @@ object NextTurnAutomation {
-         if (civInfo.isCityState) return
-         if (civInfo.isOneCityChallenger()) return
-         if (civInfo.cities.none()) return
+@@ -564,16 +571,22 @@ object NextTurnAutomation {
+                     .sumOf { it.getStatForRanking(RankingType.Force) }
+         val civHasSignificantlyWeakerMilitaryThanEnemies =
+                 ownMilitaryStrength < sumOfEnemiesMilitaryStrength * 0.66f
++        val decider = civInfo.rlDecider?.takeIf { it.handles("focus") }
+         for (city in civInfo.cities) {
+-            if (city.isPuppet && city.population.population > 9
++            val shouldAnnex = city.isPuppet && city.population.population > 9
+                     && !city.isInResistance() && !civInfo.hasUnique(UniqueType.MayNotAnnexCities)
+                     && (civInfo.stats.statsForNextTurn.happiness > city.population.population * 2 - 8) // At all cost, don't go below -10 happiness due to annexing (consider -9 minimum acceptable)
+-            ) {
++            if (decider != null) {
++                RlCities.reviewStatus(city, decider, shouldAnnex)
++                RlCities.sellBuilding(city, decider)
++                RlCities.chooseFocus(city, decider)
++            } else if (shouldAnnex) {
+                 city.annexCity()
+             }
+ 
+             if (city.health < city.getMaxHealth() || civHasSignificantlyWeakerMilitaryThanEnemies) {
+-                Automation.tryTrainMilitaryUnit(city) // need defenses if city is under attack
++                if (decider != null) RlCities.trainDefender(city, decider)
++                else Automation.tryTrainMilitaryUnit(city) // need defenses if city is under attack
+                 if (city.cityConstructions.constructionQueue.isNotEmpty())
+                     continue // found a unit to build so move on
+             }
+@@ -583,34 +596,46 @@ object NextTurnAutomation {
+     }
+ 
+     private fun trainSettler(civInfo: Civilization) {
++        val decider = civInfo.rlDecider
++        if (decider != null && decider.handles("settler")) return RlCities.trainSettler(civInfo, decider, settlerToTrain(civInfo))
++        settlerToTrain(civInfo)?.let { (city, settler) -> city.cityConstructions.setCurrentConstruction(settler.name) }
++    }
++
++    /** Città e colono che l'automazione metterebbe in produzione, null = nessuno. */
++    private fun settlerToTrain(civInfo: Civilization): Pair<City, BaseUnit>? {
+         val personality = civInfo.getPersonality()
+-        if (civInfo.isCityState) return
+-        if (civInfo.isOneCityChallenger()) return
+-        if (civInfo.cities.none()) return
 -        if (civInfo.getHappiness() <= civInfo.cities.size) return
+-        if (CivilianUnitAutomation.isLateGame(civInfo)) return // all suitable land should be occupied already; there will only be a risk of the settler getting bombed
++        if (civInfo.isCityState) return null
++        if (civInfo.isOneCityChallenger()) return null
++        if (civInfo.cities.none()) return null
 +        // RL: peso 0 = niente coloni; peso > 1 = espansione prioritaria (condizioni prudenziali allentate)
 +        val rlSettler = civInfo.rlConstructionWeights["Settler"] ?: 1f
-+        if (rlSettler <= 0f) return
++        if (rlSettler <= 0f) return null
 +        val rushSettlers = rlSettler > 1f
-+        if (civInfo.getHappiness() <= (if (rushSettlers) 0 else civInfo.cities.size)) return
-         if (CivilianUnitAutomation.isLateGame(civInfo)) return // all suitable land should be occupied already; there will only be a risk of the settler getting bombed
++        if (civInfo.getHappiness() <= (if (rushSettlers) 0 else civInfo.cities.size)) return null
++        if (CivilianUnitAutomation.isLateGame(civInfo)) return null // all suitable land should be occupied already; there will only be a risk of the settler getting bombed
  
          // This is a tough one - if we don't ignore conditionals we could have units that can found only on certain tiles that are ignored
-@@ -603,13 +613,13 @@ object NextTurnAutomation {
+         // If we DO ignore conditionals we could get a unit that can only found if there's a certain tech, or something
+-        if (civInfo.units.getCivUnits().any { it.hasUnique(UniqueType.FoundCity, GameContext.IgnoreConditionals) }) return
++        if (civInfo.units.getCivUnits().any { it.hasUnique(UniqueType.FoundCity, GameContext.IgnoreConditionals) }) return null
+         if (civInfo.cities.any {
+                 val currentConstruction = it.cityConstructions.getCurrentConstruction()
+                 currentConstruction is BaseUnit && currentConstruction.isCityFounder()
+-            }) return
++            }) return null
+         val settlerUnits = civInfo.gameInfo.ruleset.units.values
+                 .filter { it.isCityFounder() && it.isBuildable(civInfo) &&
+                     personality.getMatchingUniques(UniqueType.WillNotBuild, civInfo.state)
                          .none { unique -> it.matchesFilter(unique.params[0], civInfo.state) } }
-         if (settlerUnits.isEmpty()) return
+-        if (settlerUnits.isEmpty()) return
++        if (settlerUnits.isEmpty()) return null
  
 -        if (civInfo.units.getCivUnits().count { it.isMilitary() } < civInfo.cities.size) return // We need someone to defend them first
-+        if (!rushSettlers && civInfo.units.getCivUnits().count { it.isMilitary() } < civInfo.cities.size) return // We need someone to defend them first
++        if (!rushSettlers && civInfo.units.getCivUnits().count { it.isMilitary() } < civInfo.cities.size) return null // We need someone to defend them first
  
          val bestCity = civInfo.cities
              .filterNot { it.isPuppet || it.population.population < 3 }
              .maxByOrNull { it.cityStats.currentCityStats.production }
-             ?: return
+-            ?: return
 -        if (bestCity.cityConstructions.getBuiltBuildings().count() > 1) // 2 buildings or more, otherwise focus on self first
+-            bestCity.cityConstructions.setCurrentConstruction(settlerUnits.minByOrNull { it.cost }!!.name)
++            ?: return null
 +        if (rushSettlers || bestCity.cityConstructions.getBuiltBuildings().count() > 1) // 2 buildings or more, otherwise focus on self first
-             bestCity.cityConstructions.setCurrentConstruction(settlerUnits.minByOrNull { it.cost }!!.name)
++            return bestCity to settlerUnits.minByOrNull { it.cost }!!
++        return null
      }
  
+     // Technically, this function should also check for civs that have liberated one or more cities
 diff --git a/core/src/com/unciv/logic/automation/civilization/ReligionAutomation.kt b/core/src/com/unciv/logic/automation/civilization/ReligionAutomation.kt
 index 470bd52ec8315f8b9cb8c1753418e7f06587181a..45759be87aeafa8e842b0fcd3ef24b06c978639a 100644
 --- a/core/src/com/unciv/logic/automation/civilization/ReligionAutomation.kt
@@ -403,6 +602,22 @@ index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..4641c5f516e7df20d671ca4229450d76
  
      private fun useGoldForCityStates(civ: Civilization) {
          // RARE EDGE CASE: If you ally with a city-state, you may reveal more map that includes ANOTHER civ!
+diff --git a/core/src/com/unciv/logic/battle/Battle.kt b/core/src/com/unciv/logic/battle/Battle.kt
+index af43e78b9036624bae2de27c582e33550da8894b..7b62865c70ab18e6a948967309898400692e9061 100644
+--- a/core/src/com/unciv/logic/battle/Battle.kt
++++ b/core/src/com/unciv/logic/battle/Battle.kt
+@@ -691,6 +691,11 @@ object Battle {
+     /** Handle decision-making after city conquest, namely whether the AI should liberate, puppet,
+      * or raze a city */
+     private fun automateCityConquer(civInfo: Civilization, city: City) {
++        val decider = civInfo.rlDecider
++        if (decider != null && decider.handles("conquest")) {
++            val raze = city.population.population < 4 && city.foundingCivObject != civInfo && city.canBeDestroyed(justCaptured = true)
++            return com.unciv.logic.automation.RlCities.conquer(civInfo, city, decider, if (raze) "Raze" else "Puppet")
++        }
+         if (!city.hasDiplomaticMarriage()) {
+             val foundingCiv = city.foundingCivObject!!
+             var valueAlliance = NextTurnAutomation.valueCityStateAlliance(civInfo, foundingCiv)
 diff --git a/core/src/com/unciv/logic/civilization/Civilization.kt b/core/src/com/unciv/logic/civilization/Civilization.kt
 index 3b013ba9094f370bf18c7c7980a8b7617b57cd2a..52207399a845b9eabb65b66f2d4d7ddf422d2e02 100644
 --- a/core/src/com/unciv/logic/civilization/Civilization.kt
@@ -444,7 +659,7 @@ index 10a1dd2fd8351393d99145b4ded0105876cd5e2c..7dbf30a93767913af5b50b807f003f4a
       * Scales the value to a more meaningful range, where 10 is 2, and 5 is 1, and 0 is 0
       */
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index f699e930957e043e7c8f60d2d7a37400d4e88d15..6f86a1409513aef9168c43c914dd87662463aecb 100644
+index f699e930957e043e7c8f60d2d7a37400d4e88d15..5d0a8c2ea4db4097e492ce8c93cc2ca8d6886e89 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -455,12 +670,14 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..6f86a1409513aef9168c43c914dd8766
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -35,9 +36,417 @@ import kotlin.system.exitProcess
+@@ -35,9 +36,423 @@ import kotlin.system.exitProcess
  
  internal object DesktopLauncher {
  
 +    /** RL: duello India (Human) vs [opponent] (AI) su mappa piccola, con tutte le condizioni di vittoria attive. */
-+    private fun newDuel(difficultyName: String, mapSeed: Long, opponent: String): com.unciv.logic.GameInfo {
++    /** RL: partita nuova. Nei nomi gli spazi arrivano come "_"; [opponents] separati da virgola. */
++    private fun newDuel(difficultyName: String, mapSeed: Long, opponents: String, nation: String = "India",
++                        mapType: String = com.unciv.logic.map.MapType.pangaea, mapSizeName: String = "Tiny"): com.unciv.logic.GameInfo {
 +        val params = com.unciv.models.metadata.GameParameters().apply {
 +            difficulty = difficultyName
 +            numberOfCityStates = 0
@@ -468,14 +685,16 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..6f86a1409513aef9168c43c914dd8766
 +            maxNumberOfCityStates = 0
 +            noBarbarians = true
 +            players = arrayListOf(
-+                com.unciv.models.metadata.Player("India", com.unciv.logic.civilization.PlayerType.Human),
-+                com.unciv.models.metadata.Player(opponent, com.unciv.logic.civilization.PlayerType.AI)
++                com.unciv.models.metadata.Player(nation.replace('_', ' '), com.unciv.logic.civilization.PlayerType.Human)
 +            )
++            for (opponent in opponents.split(","))
++                players.add(com.unciv.models.metadata.Player(opponent.replace('_', ' '), com.unciv.logic.civilization.PlayerType.AI))
 +            victoryTypes = ArrayList(com.unciv.models.ruleset.RulesetCache[baseRuleset]!!.victories.values
 +                .filter { !it.hiddenInVictoryScreen }.map { it.name })
 +        }
 +        val mapParams = com.unciv.logic.map.MapParameters().apply {
-+            mapSize = com.unciv.logic.map.MapSize.Tiny
++            type = mapType.replace('_', ' ')
++            mapSize = com.unciv.logic.map.MapSize(mapSizeName)
 +            reseed()
 +            seed = mapSeed
 +        }
@@ -568,11 +787,13 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..6f86a1409513aef9168c43c914dd8766
 +                                println("V " + RlSession.vocabulary(com.unciv.models.ruleset.RulesetCache[com.unciv.models.metadata.GameParameters().baseRuleset]!!))
 +                                System.out.flush()
 +                            } else if (trimmed.startsWith("play ")) {
-+                                // play <difficulty> <seed> <opponent> <maxTurns> <tipi|-> [turni tra istantanee] → vedi RlSession
++                                // play <difficulty> <seed> <opponent> <maxTurns> <tipi|-> [turni tra istantanee] [nazione tipoMappa dimensione] → vedi RlSession
 +                                try {
 +                                    val parts = trimmed.split(" ")
 +                                    val types = if (parts[5] == "-") emptySet() else parts[5].split(",").toSet()
-+                                    RlSession(newDuel(parts[1], parts[2].toLong(), parts[3]), types, reader, parts.getOrNull(6)?.toInt() ?: 0).play(parts[4].toInt())
++                                    val newGame = if (parts.size > 9) newDuel(parts[1], parts[2].toLong(), parts[3], parts[7], parts[8], parts[9])
++                                        else newDuel(parts[1], parts[2].toLong(), parts[3])
++                                    RlSession(newGame, types, reader, parts.getOrNull(6)?.toInt() ?: 0).play(parts[4].toInt())
 +                                } catch (e: Throwable) {
 +                                    println("error " + "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' '))
 +                                }
@@ -875,15 +1096,16 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..6f86a1409513aef9168c43c914dd8766
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a47dc43d4f0b66c1c032ac498a2c545c8c5e368
+index 0000000000000000000000000000000000000000..acac3f0fb5cdcad47bf2dff26be70780a9feca9a
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,288 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
 +import com.unciv.logic.GameInfo
 +import com.unciv.logic.automation.RlDecider
++import com.unciv.logic.automation.RlOption
 +import com.unciv.logic.automation.RlPurchase
 +import com.unciv.logic.city.City
 +import com.unciv.logic.civilization.Civilization
@@ -944,6 +1166,17 @@ index 0000000000000000000000000000000000000000..6a47dc43d4f0b66c1c032ac498a2c545
 +        }
 +    }
 +
++    /** Opzioni: nome, indice della città in "places" (-1 = quella della decisione o nessuna), poi i numeri propri del tipo. */
++    override fun chooseOption(type: String, civInfo: Civilization, city: City?, options: List<RlOption>, teacher: Int): Int =
++        askIndex(type, teacher) {
++            val cities = options.mapNotNull { it.city }.distinct()
++            val described = options.map { option ->
++                "[${quote(option.name)}," + (listOf(cities.indexOf(option.city)) + option.numbers.map { rounded(it.toFloat()) }).joinToString(",") + "]"
++            }
++            describe(type, civInfo, described, teacher,
++                ",\"place\":${city?.let { describePlace(it) } ?: "null"},\"places\":${cities.map { describePlace(it) }}")
++        }
++
 +    private fun <T : INamed> ask(type: String, options: List<T>, teacher: T, description: (Int) -> String): T {
 +        val teacherIndex = options.indexOfFirst { it.name == teacher.name }
 +        if (teacherIndex < 0) {
@@ -969,8 +1202,8 @@ index 0000000000000000000000000000000000000000..6a47dc43d4f0b66c1c032ac498a2c545
 +        val civ = game.currentPlayerCiv
 +        civ.rlDecider = this
 +        try {
-+            while (game.turns < maxTurns && game.victoryData == null
-+                    && game.civilizations.none { it.isMajorCiv() && it.isDefeated() }) {
++            while (game.turns < maxTurns && game.victoryData == null && !civ.isDefeated()
++                    && game.civilizations.any { it.isMajorCiv() && it != civ && !it.isDefeated() }) {
 +                civ.playerType = PlayerType.AI
 +                try { TurnManager(civ).automateTurn() } finally { civ.playerType = PlayerType.Human }
 +                game.nextTurn()
@@ -981,15 +1214,15 @@ index 0000000000000000000000000000000000000000..6a47dc43d4f0b66c1c032ac498a2c545
 +        val alive = game.civilizations.filter { it.isMajorCiv() && !it.isDefeated() }
 +        val winner = game.victoryData?.winningCiv ?: alive.singleOrNull()?.civName ?: ""
 +        val type = game.victoryData?.victoryType ?: if (winner.isEmpty()) "" else "Elimination"
-+        val opponent = game.civilizations.first { it.isMajorCiv() && it != civ }
++        val opponent = rivals(civ).maxByOrNull { it.getStatForRanking(RankingType.Score) } ?: game.civilizations.first { it.isMajorCiv() && it != civ }
 +        println("E {\"turn\":${game.turns},\"winner\":${quote(winner)},\"type\":${quote(type)},\"won\":${winner == civ.civName}," +
 +            "\"me\":${ranking(civ)},\"opp\":${ranking(opponent)}}")
 +    }
 +
 +    /** Stato completo per chi guarda: non passa all'agente, che vede solo ciò che è in [describe]. */
 +    private fun snapshot(civ: Civilization) {
-+        val opponent = game.civilizations.first { it.isMajorCiv() && it != civ }
-+        fun side(owner: Civilization?) = when (owner) { civ -> 1; opponent -> 2; else -> 0 }
++        val opponent = mainRival(civ)
++        fun side(owner: Civilization?) = if (owner == null) 0 else if (owner == civ) 1 else if (owner.isMajorCiv()) 2 else 0
 +        val shown = listOf("Forest", "Jungle", "Hill")
 +        val tiles = game.tileMap.values.map { tile ->
 +            val terrain = shown.firstOrNull { it in tile.terrainFeatures } ?: tile.baseTerrain
@@ -998,10 +1231,10 @@ index 0000000000000000000000000000000000000000..6a47dc43d4f0b66c1c032ac498a2c545
 +            "[${tile.position.x.toInt()},${tile.position.y.toInt()},${quote(terrain)},${side(tile.getOwner())}," +
 +                "${quote(military?.name ?: "")},${side(military?.civ)},${quote(civilian?.name ?: "")},${side(civilian?.civ)}]"
 +        }
-+        val cities = listOf(civ, opponent).flatMap { it.cities }.map {
++        val cities = game.civilizations.filter { it.isMajorCiv() }.flatMap { it.cities }.map {
 +            "[${it.location.x.toInt()},${it.location.y.toInt()},${quote(it.name)},${it.population.population},${side(it.civ)},${it.isCapital()}]"
 +        }
-+        println("M {\"turn\":${game.turns},\"war\":${civ.knows(opponent) && civ.isAtWarWith(opponent)}," +
++        println("M {\"turn\":${game.turns},\"war\":${rivals(civ).any { civ.knows(it) && civ.isAtWarWith(it) }}," +
 +            "\"me\":${ranking(civ)},\"opp\":${ranking(opponent)},\"cities\":[${civ.cities.size},${opponent.cities.size}]," +
 +            "\"map\":{\"tiles\":$tiles,\"cities\":$cities}}")
 +        System.out.flush()
@@ -1009,13 +1242,18 @@ index 0000000000000000000000000000000000000000..6a47dc43d4f0b66c1c032ac498a2c545
 +    }
 +
 +    private fun describe(type: String, civ: Civilization, options: List<String>, teacher: Int, extra: String): String {
-+        val opponent = game.civilizations.first { it.isMajorCiv() && it != civ }
++        val opponent = mainRival(civ)
 +        val known = civ.knows(opponent)
++        val met = rivals(civ).filter { civ.knows(it) }
++        val score = civ.getStatForRanking(RankingType.Score)
++        // vivi, conosciuti, in guerra con noi, conosciuti con punteggio superiore, caselle della mappa, città-stato conosciute
++        val world = listOf(rivals(civ).size, met.size, met.count { it.isAtWarWith(civ) }, met.count { it.getStatForRanking(RankingType.Score) > score },
++            game.tileMap.values.size, civ.getKnownCivs().count { it.isCityState })
 +        val income = civ.stats.statsForNextTurn
 +        val perTurn = listOf(income.science, income.culture, income.gold, income.production, income.food, income.faith)
 +        val culture = listOf(civ.policies.storedCulture, civ.policies.getCultureNeededForNextPolicy(), civ.policies.freePolicies)
 +        return "{\"type\":${quote(type)},\"turn\":${game.turns},\"era\":${civ.getEraNumber()},\"cities\":${civ.cities.size}," +
-+            "\"war\":${known && civ.isAtWarWith(opponent)},\"known\":$known," +
++            "\"war\":${met.any { it.isAtWarWith(civ) }},\"known\":$known,\"nation\":${quote(civ.civName)},\"world\":$world," +
 +            "\"me\":${ranking(civ)},\"opp\":${if (known) ranking(opponent) else "null"}," +
 +            "\"income\":${perTurn.map { it.toInt() }},\"culture\":$culture," +
 +            "\"techs\":${civ.tech.techsResearched.map { quote(it) }},\"policies\":${civ.policies.getAdoptedPolicies().map { quote(it) }}," +
@@ -1097,15 +1335,22 @@ index 0000000000000000000000000000000000000000..6a47dc43d4f0b66c1c032ac498a2c545
 +        return (numbers + Stat.entries.map { rounded(stats[it]) }).toString()
 +    }
 +
-+    private fun opponentOf(civ: Civilization) = game.civilizations.first { it.isMajorCiv() && it != civ }
++    private fun rivals(civ: Civilization) = game.civilizations.filter { it.isMajorCiv() && it != civ && !it.isDefeated() }
++
++    /** Il rivale conosciuto con più punti; se non ne conosciamo nessuno, uno qualsiasi (non viene descritto all'agente). */
++    private fun mainRival(civ: Civilization): Civilization =
++        rivals(civ).filter { civ.knows(it) }.maxByOrNull { it.getStatForRanking(RankingType.Score) }
++            ?: rivals(civ).firstOrNull() ?: game.civilizations.first { it.isMajorCiv() && it != civ }
 +
 +    /** Distanza dalla più vicina città avversaria già scoperta, -1 = nessuna. */
-+    private fun enemyDistance(city: City): Int = opponentOf(city.civ).cities.map { it.getCenterTile() }
++    private fun enemyDistance(city: City): Int = rivals(city.civ).flatMap { it.cities }.map { it.getCenterTile() }
 +        .filter { it.isExplored(city.civ) }.minOfOrNull { it.aerialDistanceTo(city.getCenterTile()) } ?: -1
 +
 +    private fun nearbyUnits(city: City, own: Boolean): Int {
-+        val owner = if (own) city.civ else opponentOf(city.civ)
-+        return city.getCenterTile().getTilesInDistance(4).count { it.militaryUnit?.civ == owner && (own || it.isVisible(city.civ)) }
++        return city.getCenterTile().getTilesInDistance(4).count { tile ->
++            val owner = tile.militaryUnit?.civ ?: return@count false
++            if (own) owner == city.civ else owner != city.civ && owner.isMajorCiv() && tile.isVisible(city.civ)
++        }
 +    }
 +
 +    private fun describeCity(city: City): String {

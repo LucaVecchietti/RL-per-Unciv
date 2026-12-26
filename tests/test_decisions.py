@@ -234,3 +234,20 @@ def test_scenario_reaches_the_engine(game, monkeypatch):
     monkeypatch.setattr(game, "_send", lambda line: (sent.append(line), original(line)))
     game.play("Prince", 1, "", 10, scenario=Scenario("The Huns", ("Rome", "Siam"), "Inner Sea", "Small"))
     assert sent[0] == "play Prince 1 Rome,Siam 10 - 0 The_Huns Inner_Sea Small"
+
+
+def test_extended_network_sees_the_setting_without_changing_its_choices():
+    torch.manual_seed(0)
+    setting = {"world": [3, 1, 0, 1, 900, 0], "nation": "Siam"}
+    vocabulary = {**VOCABULARY, "nations": ["India", "Siam"]}
+    cases = [(CivEncoder, make_decision()), (CityEncoder, make_build()), (BuyEncoder, make_purchase()),
+             (ManageEncoder, make_management("annex", [["Nothing", -1], ["Annex", -1]], place=[5] * 19))]
+    for encoder, decision in cases:
+        old = DecisionPolicy(encoder(VOCABULARY), hidden=16, embedding=4).eval()
+        new = old.extended(vocabulary)
+        assert new.encoder.state_size == old.encoder.state_size + 8
+        decision = {**decision, **setting}
+        before, after = (p(*collate([p.encoder.encode(decision)]))[0] for p in (old, new))
+        assert torch.allclose(before, after, atol=1e-5)
+        assert new.encoder.encode(decision)[0][-2:].tolist() == [0.0, 1.0]
+        assert new.extended(vocabulary).encoder.state_size == new.encoder.state_size

@@ -28,9 +28,10 @@ class LiveView:
         self._written = 0.0
         folder.mkdir(parents=True, exist_ok=True)
 
-    def start(self, seed: int, difficulty: str, opponent: str, max_turns: int) -> None:
-        """Nuova partita."""
-        self._state = {**self._base, "map_seed": seed, "difficulty": difficulty, "opponent": opponent,
+    def start(self, seed: int, difficulty: str, opponent: str, max_turns: int, nation: str = "India",
+              world: str = "") -> None:
+        """Nuova partita; `world`: tipo e dimensione della mappa, se diversi dal duello di riferimento."""
+        self._state = {**self._base, "map_seed": seed, "difficulty": difficulty, "opponent": opponent, "nation": nation, "world": world,
                        "max_turns": max_turns, "turn": 0, "war": False, "outcome": None, "strategy": None,
                        "history": [], "decisions": []}
 

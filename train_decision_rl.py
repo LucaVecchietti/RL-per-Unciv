@@ -1,4 +1,9 @@
-"""PPO sulle decisioni, a partire dall'imitazione: python train_decision_rl.py --domain city --agent civ.pt --minutes 60"""
+"""
+PPO sulle decisioni, a partire dall'imitazione.
+
+Un ambito:   python train_decision_rl.py --domain city --agent civ.pt --minutes 60
+Più ambiti:  python train_decision_rl.py --domain civ,city --start civ.pt,city.pt --varied --minutes 60
+"""
 
 import argparse
 import json
@@ -11,6 +16,7 @@ import yaml
 from torch.nn import functional as F
 
 from src.agents.decision_policy import ENCODERS, DecisionAgent, DecisionPolicy, collate
+from src.envs.decision_game import DecisionGame
 from src.utils.game_pool import run_games
 from src.utils.live_view import make_live_view
 from src.utils.scenarios import make_scenario
@@ -102,8 +108,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="RL sulle decisioni")
     parser.add_argument("--config", default="config/default_config.yaml")
     parser.add_argument("--minutes", type=float, default=60)
-    parser.add_argument("--start", help="modello di partenza (predefinito: imitation_<ambito>.pt)")
-    parser.add_argument("--domain", choices=list(ENCODERS), default="civ", help="ambito da addestrare")
+    parser.add_argument("--start", help="modelli di partenza separati da virgola (predefinito: imitation_<ambito>.pt)")
+    parser.add_argument("--domain", default="civ", help=f"ambiti da addestrare insieme, separati da virgola ({', '.join(ENCODERS)})")
     parser.add_argument("--agent", default="", help="reti (separate da virgola) che giocano gli altri ambiti, senza cambiare")
     parser.add_argument("--varied", action="store_true", help="civiltà, avversari e mappe varie (decision.scenarios) invece del duello fisso")
     args = parser.parse_args()
@@ -111,28 +117,45 @@ if __name__ == "__main__":
         config = yaml.safe_load(f)
     cfg, hyper = config["decision"], config["decision"]["rl"]
     folder = Path(cfg["save_dir"])
-    imitation = folder / f"imitation_{args.domain}.pt"
-    reference = DecisionPolicy.load(imitation)
-    policy = DecisionPolicy.load(Path(args.start) if args.start else imitation)
-    trained = policy.encoder.types
+    domains = args.domain.split(",")
+    if not set(domains) <= set(ENCODERS):
+        raise SystemExit(f"ambiti validi: {', '.join(ENCODERS)}")
+    references = {d: DecisionPolicy.load(folder / f"imitation_{d}.pt") for d in domains}
+    policies = dict(references)
+    for path in filter(None, (args.start or "").split(",")):
+        loaded = DecisionPolicy.load(Path(path))
+        if loaded.encoder.domain not in domains:
+            raise SystemExit(f"--start contiene una rete di un ambito non addestrato: {path}")
+        policies[loaded.encoder.domain] = loaded
+    game = DecisionGame.from_config(config)
+    try:
+        vocabulary = game.vocabulary()
+    finally:
+        game.close()
+    policies = {d: p.extended(vocabulary) for d, p in policies.items()}
+    references = {d: p.extended(vocabulary) for d, p in references.items()}
+    owner = {kind: p for p in policies.values() for kind in p.encoder.types}
+    trained = list(owner)
     others = DecisionAgent.load(p for p in args.agent.split(",") if p)
     if set(others.types) & set(trained):
         raise SystemExit("--agent contiene una rete dell'ambito da addestrare")
-    optimizer = torch.optim.Adam(policy.parameters(), lr=hyper["learning_rate"])
-    log = Path(cfg["data_dir"]) / f"rl_log_{args.domain}.jsonl"
+    optimizers = {d: torch.optim.Adam(p.parameters(), lr=hyper["learning_rate"]) for d, p in policies.items()}
+    log = Path(cfg["data_dir"]) / f"rl_log_{'+'.join(domains)}.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng()
     deadline, iteration, played, won = time.time() + args.minutes * 60, 0, 0, 0
 
     def choose(decision: dict) -> int:
-        return policy.choose(decision, sample=True) if decision["type"] in trained else others.choose(decision)
+        return (owner[decision["type"]].choose(decision, sample=True) if decision["type"] in owner
+                else others.choose(decision))
 
     def task(game, seed: int) -> dict:
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
                                       [*trained, *others.types], choose,
                                       make_live_view(config, game.slot, "rl"), cfg["live"]["turns"],
                                       make_scenario(cfg["scenarios"], seed) if args.varied else None)
-        return {"game": ([compact(d, policy) for d in decisions if d["type"] in trained], result)}
+        return {"game": ({domain: [compact(d, policy) for d in decisions if d["type"] in policy.encoder.types]
+                          for domain, policy in policies.items()}, result)}
 
     while time.time() < deadline:
         iteration += 1
@@ -142,7 +165,13 @@ if __name__ == "__main__":
         if not games:
             raise RuntimeError("nessuna partita completata")
         torch.set_num_threads(cfg["workers"])
-        report = update(policy, optimizer, build_batch(policy, reference, games, hyper["lambda"]), hyper)
+        report = {}
+        for domain, policy in policies.items():
+            batch = build_batch(policy, references[domain], [(decisions[domain], result) for decisions, result in games],
+                                hyper["lambda"])
+            kl = update(policy, optimizers[domain], batch, hyper)["kl_maestro"]
+            report["kl_maestro" if len(domains) == 1 else f"kl_{domain}"] = kl
+            policy.save(folder / f"rl_{domain}_latest.pt")
         wins = sum(result["won"] for _, result in games)
         played, won = played + len(games), won + wins
         row = {"iteration": iteration, "games": played, "win_rate": wins / len(games),
@@ -150,4 +179,3 @@ if __name__ == "__main__":
         print({k: round(v, 3) for k, v in row.items()}, flush=True)
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
-        policy.save(folder / f"rl_{args.domain}_latest.pt")
