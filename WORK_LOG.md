@@ -127,7 +127,11 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Dati e rete precedenti: `teacher_unit_senza_scopi`, `imitation_manage_soglie_piatte.pt`.
 - Dashboard: anche le partite di registrazione trasmettono la mappa dal vivo (`record_decisions.py`, voce "Registrazione (rete e AI integrata)"). Prima si vedevano solo valutazioni e RL.
 - Imitazione delle unità fermata da Claude Code per memoria scarsa (oltre 4 GB con 600 partite). `imitation.max_decisions` tiene 500 decisioni per partita, estratte a caso; la rete migliore viene salvata a ogni miglioramento. Nuovo `tests/test_train_imitation.py`. Suite: 253 verdi.
-- TODO: leggere `gestione3_200` e `unita2_200`; RL congiunto su partite varie con ciò che viene adottato.
+- **Esito (27/12). `gestione3_200` 146 vinte su 200, -1,5 punti rispetto a `acquisti_200` (errore standard 4,2): ADOTTATA.** L'agente ufficiale è ora `rl_1664` + `rl_city_1728` + `rl_buy_1152` + `imitation_manage`.
+- **`unita2_200` 129 su 200** (prima 27): -8,5 rispetto a `gestione3_200` (4,1), +15,5 rispetto al maestro (4,5). Non ancora adottata, ma è il punto di partenza dell'RL con tutto in mano.
+- Dove perdono le unità: le vittorie per dominio scendono da 46 a 20, le altre salgono da 100 a 109. Sulle partite di verifica la rete copia il maestro quasi sempre (civili 100%; attacchi 93-99%, spostamenti di mischia 95%, navi 90%). Causa non ancora dimostrata: piccoli errori dei soldati, promozioni, oppure ciò che il motore coordina fuori dall'elenco di opzioni.
+- In corso nella notte: RL congiunto dei 6 ambiti su partite varie (360 minuti), poi `tutto_vari`, `gestione3_vari`, `unita2_vari`, `tutto_200`.
+- TODO: leggere `tutto_vari` e `tutto_200`; se il dominio resta basso, provare `army` e `unit` separati.
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
