@@ -1,6 +1,8 @@
 """Test di protocollo, codifica e rete delle decisioni (senza JVM)."""
 
+import gc
 import sys
+import weakref
 
 import pytest
 import torch
@@ -189,3 +191,21 @@ def test_buy_encoder_describes_purchases():
 def test_buy_network_scores_every_purchase():
     policy = DecisionPolicy(BuyEncoder(VOCABULARY), hidden=16, embedding=4).eval()
     assert policy.choose(make_purchase()) in range(3)
+
+
+def test_pool_frees_finished_games(monkeypatch):
+    class Fake:
+        def close(self):
+            pass
+
+    class Result(dict):
+        pass
+
+    monkeypatch.setattr(DecisionGame, "from_config", classmethod(lambda cls, config: Fake()))
+    seen = []
+    for _, result in run_games({}, range(20), lambda game, seed: Result(seed=seed), 2):
+        seen.append(weakref.ref(result))
+        del result
+        gc.collect()
+    assert sum(ref() is not None for ref in seen) == 0
+    assert len(seen) == 20

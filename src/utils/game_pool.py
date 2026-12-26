@@ -34,13 +34,15 @@ def run_games(config: dict, seeds: Iterable[int], task: Callable[[DecisionGame, 
 
     pool = ThreadPoolExecutor(workers)
     try:
-        futures = [pool.submit(run, seed) for seed in seeds]
-        for future in as_completed(futures):
+        # nessun riferimento ai future già consegnati: terrebbero in memoria tutte le partite finite
+        for future in as_completed([pool.submit(run, seed) for seed in seeds]):
             seed, result = future.result()
+            del future
             if "error" in result:
                 print(f"partita {seed} saltata: {result['error'][:200]}", flush=True)
             else:
                 yield seed, result
+            del result
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
         for game in games:
