@@ -226,7 +226,7 @@ def test_manage_encoder_handles_each_kind_of_decision():
         state, ids, features = encoder.encode(decision)
         assert state.shape == (encoder.state_size,) and features.shape == (2, encoder.option_features)
     _, _, features = encoder.encode(settler)
-    assert not features[0, :-7].any() and (features[1, 9:28] > 0).all()  # solo la seconda opzione ha una città
+    assert not features[0, :-7].any() and (features[1, ManageEncoder._numbers:-7] > 0).all()  # solo la seconda opzione ha una città
     assert DecisionPolicy(encoder, hidden=16, embedding=4).eval().choose(focus) in range(2)
 
 

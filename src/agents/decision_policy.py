@@ -168,7 +168,7 @@ class ManageEncoder(CivEncoder):
     types = ("settler", "defend", "conquest", "annex", "raze", "sell", "focus")
     actions = ("Nothing", "Puppet", "Annex", "Raze", "Liberate", "NoFocus", "FoodFocus", "ProductionFocus", "GoldFocus",
                "ScienceFocus", "CultureFocus", "FaithFocus", "GoldGrowthFocus", "ProductionGrowthFocus")
-    _numbers = 9     # numeri propri di un'opzione: il significato dipende dal tipo, i mancanti valgono 0
+    _numbers = 11    # numeri propri di un'opzione: il significato dipende dal tipo, i mancanti valgono 0
     option_features = _numbers + _PLACE_NUMBERS + len(types)
 
     def __init__(self, vocabulary: dict) -> None:

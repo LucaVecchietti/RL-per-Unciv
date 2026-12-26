@@ -113,8 +113,12 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Provato solo in piccolo (3 partite): il percorso registrazione → imitazione funziona, la qualità non è ancora misurata.
 - RL: `sample_game` estrae al massimo `rl.max_decisions` decisioni per partita e ambito, con i vantaggi calcolati prima sull'intera partita. Con test.
 - Imitazione di `manage` (400 partite varie), sulle 60 tenute da parte: orientamento, vendite e città conquistate come il maestro; dei 194 coloni ordinati dal maestro la rete ne ripete il 23% (77% saltati); difesa 25% di accordo tra molte unità simili; annessioni troppo poche per giudicare. Rischio: espansione più lenta, da verificare sulle partite.
+- **Esito Tappa B3, prima versione: NON adottata.** `gestione_200` 128 vinte su 200, -10,5 punti rispetto a `acquisti_200` (errore standard 4,3); `gestione_vari` 46 su 120, -5,0 (5,7). L'impero finale è anche più piccolo.
+- Causa probabile: la rete non vedeva ciò su cui il maestro decide i coloni (coloni già presenti o in produzione, soldati, felicità). Aggiunti alle opzioni di `settler`, con altri numeri per `defend`. Su 6 partite, 19 coloni su 19 rispettano la regola ora visibile. Resta da dimostrare che basti: nessuna prova separata su `defend`, dove il maestro sceglie in parte a caso.
+- `ManageEncoder._numbers` passa da 9 a 11: `test_manage_encoder...` ora ricava la posizione dal codificatore. Dati e rete precedenti conservati con il suffisso `_senza_coloni` (rete non più caricabile).
+- Registrazione di `manage`, `unit` e `army` nelle stesse 400 partite; poi imitazione, `gestione2_200` e `unita_200`.
 - Restano al motore: paracadute, pattuglie aeree, bombe atomiche, scorte, regali di unità.
-- TODO: `gestione_200` e `gestione_vari`, registrazione (400 partite) e imitazione di `army` e `unit`, valutazione; campionamento delle decisioni di unità nell'RL; RL congiunto su partite varie.
+- TODO: leggere `gestione2_200` e `unita_200`; RL congiunto su partite varie.
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

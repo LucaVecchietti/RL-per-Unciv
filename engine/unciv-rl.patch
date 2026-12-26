@@ -26,15 +26,17 @@ index 8980cfb254e02100280cbe034b56d743fdc3d19a..4e3cef8a19e87bdcf29993cdf2f884a2
          if ((city.cityConstructions.getCurrentConstruction() as? BaseUnit)?.isMilitary == true)
 diff --git a/core/src/com/unciv/logic/automation/RlCities.kt b/core/src/com/unciv/logic/automation/RlCities.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..25c4d14eaeacd5897e51e45abdde7072722ba337
+index 0000000000000000000000000000000000000000..a37ea16df3a6d31f0afdbdd5a5df6edb72a3add2
 --- /dev/null
 +++ b/core/src/com/unciv/logic/automation/RlCities.kt
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,125 @@
 +package com.unciv.logic.automation
 +
++import com.unciv.logic.automation.unit.CivilianUnitAutomation
 +import com.unciv.logic.city.City
 +import com.unciv.logic.city.CityFocus
 +import com.unciv.logic.civilization.Civilization
++import com.unciv.models.ruleset.unique.GameContext
 +import com.unciv.models.ruleset.unique.LocalUniqueCache
 +import com.unciv.models.ruleset.unique.UniqueType
 +import com.unciv.models.ruleset.unit.BaseUnit
@@ -59,8 +61,15 @@ index 0000000000000000000000000000000000000000..25c4d14eaeacd5897e51e45abdde7072
 +            if (city.cityConstructions.currentConstructionName() == unit.name) null else city to unit
 +        }
 +        if (choices.isEmpty()) return
++        // Ciò su cui l'automazione decide: coloni già in giro o in produzione, soldati, felicità, edifici della città.
++        val units = civ.units.getCivUnits().toList()
++        val waiting = units.count { it.hasUnique(UniqueType.FoundCity, GameContext.IgnoreConditionals) }
++        val underway = civ.cities.count { (it.cityConstructions.getCurrentConstruction() as? BaseUnit)?.isCityFounder() == true }
++        val soldiers = units.count { it.isMilitary() }
 +        val options = listOf(RlOption(NOTHING)) + choices.map { (city, unit) ->
-+            RlOption(unit.name, city, listOf(city.cityConstructions.getRemainingWork(unit.name), city.cityConstructions.turnsToConstruction(unit.name)))
++            RlOption(unit.name, city, listOf(city.cityConstructions.getRemainingWork(unit.name), city.cityConstructions.turnsToConstruction(unit.name),
++                waiting, underway, soldiers, soldiers - civ.cities.size, civ.getHappiness() - civ.cities.size,
++                city.cityConstructions.getBuiltBuildings().count(), if (CivilianUnitAutomation.isLateGame(civ)) 1 else 0))
 +        }
 +        val index = decider.chooseOption("settler", civ, null, options, choices.indexOfFirst { it.first == teacher?.first } + 1)
 +        if (index > 0) choices[index - 1].let { (city, unit) -> city.cityConstructions.setCurrentConstruction(unit.name) }
@@ -72,8 +81,12 @@ index 0000000000000000000000000000000000000000..25c4d14eaeacd5897e51e45abdde7072
 +        if (city.isPuppet || (constructions.getCurrentConstruction() as? BaseUnit)?.isMilitary == true) return false
 +        val units = city.getRuleset().units.values.filter { it.isMilitary && it.isBuildable(constructions) }
 +        if (units.isEmpty()) return false
-+        val options = listOf(RlOption(NOTHING)) + units.map {
-+            RlOption(it.name, null, listOf(constructions.getRemainingWork(it.name), constructions.turnsToConstruction(it.name), it.strength, it.rangedStrength, it.movement))
++        val owned = city.civ.units.getCivUnits().map { it.baseUnit.unitType }.toList()
++        val unguarded = city.civ.cities.count { it.getCenterTile().militaryUnit == null }
++        val options = listOf(RlOption(NOTHING)) + units.map { unit ->
++            RlOption(unit.name, null, listOf(constructions.getRemainingWork(unit.name), constructions.turnsToConstruction(unit.name), unit.strength,
++                unit.rangedStrength, unit.movement, unit.getForceEvaluation(), if (unit.isWaterUnit) 1 else 0, if (unit.isMelee()) 1 else 0,
++                owned.count { it == unit.unitType }, unguarded, if (Automation.allowSpendingResource(city.civ, unit)) 1 else 0))
 +        }
 +        val index = decider.chooseOption("defend", city.civ, city, options, units.indexOfFirst { it.name == Automation.rlMilitaryUnit(city) } + 1)
 +        if (index > 0) constructions.setCurrentConstruction(units[index - 1].name)
