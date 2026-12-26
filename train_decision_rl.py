@@ -9,6 +9,7 @@ import argparse
 import json
 import time
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import torch
@@ -52,7 +53,7 @@ def sample_game(decisions: list[dict], policy: DecisionPolicy, won: bool, lam: f
 
     Serve alle unità: migliaia di decisioni a partita non starebbero in memoria. Va chiamata con la stessa rete che ha giocato.
     """
-    rows = [compact(d, policy) for d in decisions]
+    rows = [d if "encoded" in d else compact(d, policy) for d in decisions]
     if len(rows) <= limit:
         return rows
     values = torch.cat([torch.sigmoid(policy(*collate([r["encoded"] for r in rows[i:i + 512]]))[1])
@@ -170,11 +171,15 @@ if __name__ == "__main__":
         return (owner[decision["type"]].choose(decision, sample=True) if decision["type"] in owner
                 else others.choose(decision))
 
+    def keep(decision: dict) -> Optional[dict]:
+        policy = owner.get(decision["type"])
+        return {"type": decision["type"], **compact(decision, policy)} if policy else None
+
     def task(game, seed: int) -> dict:
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
                                       [*trained, *others.types], choose,
                                       make_live_view(config, game.slot, "rl"), cfg["live"]["turns"],
-                                      make_scenario(cfg["scenarios"], seed) if args.varied else None)
+                                      make_scenario(cfg["scenarios"], seed) if args.varied else None, keep)
         return {"game": ({domain: sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["won"],
                                               hyper["lambda"], hyper["max_decisions"], np.random.default_rng(seed))
                           for domain, policy in policies.items()}, result)}
@@ -196,7 +201,9 @@ if __name__ == "__main__":
             policy.save(folder / f"rl_{domain}_latest.pt")
         wins = sum(result["won"] for _, result in games)
         played, won = played + len(games), won + wins
-        row = {"iteration": iteration, "games": played, "win_rate": wins / len(games),
+        finished = len(games)
+        del games, batch  # altrimenti restano in RAM mentre si giocano le partite del ciclo dopo
+        row = {"iteration": iteration, "games": played, "win_rate": wins / finished,
                "win_rate_total": won / played, **report}
         print({k: round(v, 3) for k, v in row.items()}, flush=True)
         with open(log, "a", encoding="utf-8") as f:

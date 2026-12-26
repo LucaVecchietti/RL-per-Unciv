@@ -131,6 +131,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **`unita2_200` 129 su 200** (prima 27): -8,5 rispetto a `gestione3_200` (4,1), +15,5 rispetto al maestro (4,5). Non ancora adottata, ma è il punto di partenza dell'RL con tutto in mano.
 - Dove perdono le unità: le vittorie per dominio scendono da 46 a 20, le altre salgono da 100 a 109. Sulle partite di verifica la rete copia il maestro quasi sempre (civili 100%; attacchi 93-99%, spostamenti di mischia 95%, navi 90%). Causa non ancora dimostrata: piccoli errori dei soldati, promozioni, oppure ciò che il motore coordina fuori dall'elenco di opzioni.
 - In corso nella notte: RL congiunto dei 6 ambiti su partite varie (360 minuti), poi `tutto_vari`, `gestione3_vari`, `unita2_vari`, `tutto_200`.
+- RL congiunto fermato da Claude Code per memoria scarsa dopo 2 cicli (34% e 39% di vittorie), ripreso dall'ultimo salvataggio. Cause: le 64 partite del ciclo precedente restavano in RAM durante il successivo (ora liberate) e ogni decisione restava completa fino a fine partita (`DecisionGame.play(keep=...)` la riduce o la scarta subito). Suite: 254 verdi.
 - TODO: leggere `tutto_vari` e `tutto_200`; se il dominio resta basso, provare `army` e `unit` separati.
 
 ### Motore versionato

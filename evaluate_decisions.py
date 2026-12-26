@@ -41,7 +41,7 @@ if __name__ == "__main__":
         opponent = ", ".join(scenario.opponents) if scenario else opponents[seed % len(opponents)]
         role = "watch" if args.watch else "agent" if policy else "teacher"
         live = {"live": make_live_view(config, game.slot, role, args.watch),
-                "live_turns": 1 if args.watch else cfg["live"]["turns"], "scenario": scenario}
+                "live_turns": 1 if args.watch else cfg["live"]["turns"], "scenario": scenario, "keep": lambda _: None}
         if policy is None:
             _, result = game.play(difficulty, seed, opponent, cfg["max_turns"], **live)
         else:

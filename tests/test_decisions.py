@@ -65,6 +65,12 @@ def test_agent_answer_reaches_engine(game):
     assert decisions[0]["action"] == 3
 
 
+def test_keep_reduces_or_drops_decisions_after_the_answer(game):
+    kept, _ = game.play("Prince", 1, "Rome", 10, ["tech"], lambda decision: 3, keep=lambda d: {"only": d["action"]})
+    dropped, _ = game.play("Prince", 1, "Rome", 10, ["tech"], lambda decision: 3, keep=lambda d: None)
+    assert kept == [{"only": 3}] and dropped == []
+
+
 @pytest.mark.parametrize("seed", [13, 14])
 def test_engine_failure_raises_then_recovers(game, seed):
     with pytest.raises(EngineError):

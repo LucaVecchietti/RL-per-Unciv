@@ -9,6 +9,7 @@ from src.utils.live_view import LiveView
 from src.utils.scenarios import Scenario
 
 Chooser = Callable[[dict], int]
+Keeper = Callable[[dict], Optional[dict]]
 
 
 class EngineError(RuntimeError):
@@ -43,7 +44,7 @@ class DecisionGame:
     def play(self, difficulty: str, seed: int, opponent: str, max_turns: int,
              types: Iterable[str] = (), choose: Optional[Chooser] = None,
              live: Optional[LiveView] = None, live_turns: int = 0,
-             scenario: Optional[Scenario] = None) -> tuple[list[dict], dict]:
+             scenario: Optional[Scenario] = None, keep: Optional[Keeper] = None) -> tuple[list[dict], dict]:
         """
         Gioca una partita.
 
@@ -52,6 +53,7 @@ class DecisionGame:
             choose: riceve la decisione e restituisce l'indice dell'opzione.
             live: se presente, riceve un'istantanea della partita ogni `live_turns` turni.
             scenario: civiltà, avversari e mappa; sostituisce `opponent`. Senza, duello dell'India su mappa Tiny.
+            keep: cosa conservare di ogni decisione (None = nulla); le decisioni complete di una partita occupano centinaia di MB.
 
         Returns:
             (decisioni, risultato); con `choose` ogni decisione contiene anche "action".
@@ -88,7 +90,9 @@ class DecisionGame:
                 self._send(f"act {payload['action']}")
                 if live:
                     live.decision(payload, payload["action"])
-            decisions.append(payload)
+            kept = keep(payload) if keep else payload
+            if kept is not None:
+                decisions.append(kept)
 
     def close(self) -> None:
         """Termina la JVM."""
