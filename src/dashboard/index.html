@@ -64,7 +64,7 @@ function gantt(box,g){box.replaceChildren();if(!g.history.length){el(box,"div",{
  names.forEach((n,i)=>{el(s,"text",{x:0,y:i*rh+18},n);el(s,"line",{x1:l,x2:W-14,y1:(i+1)*rh,y2:(i+1)*rh,stroke:"var(--grid)"})});let prev=0;
  g.history.forEach(h=>{const q=el(s,"rect",{x:X(prev)+1,y:names.indexOf(h.strategy)*rh+5,width:Math.max(2,X(h.turn)-X(prev)-2),height:rh-10,rx:3,fill:"var(--me)"});el(q,"title",{},`Turni ${prev}–${h.turn}: ${h.strategy}${h.war?" (in guerra)":""}`);prev=h.turn});
  [0,.5,1].forEach(f=>el(s,"text",{x:X(g.max_turns*f),y:H-4,"text-anchor":f?f==1?"end":"middle":"start"},(f?"":"turno ")+g.max_turns*f))}
-const KIND={tech:"Tecnologia",freetech:"Tecnologia gratuita",policy:"Politica",build:"Costruzione"};
+const KIND={tech:"Tecnologia",freetech:"Tecnologia gratuita",policy:"Politica",build:"Costruzione",buygold:"Acquisto con oro",buyfaith:"Acquisto con fede"},ITEM={Nothing:"Nessun acquisto",Tile:"Casella di territorio"};
 const DOMAIN={civ:"tecnologie e politiche",city:"città"};
 const EVAL={citta:"Agente con le città, dopo l'RL",cittaimit:"Agente con le città, sola imitazione",rl:"Agente dopo l'RL (tecnologie e politiche)",imitation:"Agente di sola imitazione",maestro:"AI integrata"},COND={altri:"altre 8 civiltà",king:"difficoltà King"};
 function evalName(l){const [who,...rest]=l.split("_"),c=rest.join("_");return (EVAL[who]||who)+(COND[c]?" · "+COND[c]:" · Roma, Prince")}
@@ -85,7 +85,7 @@ function draw(){if(!data)return;drawDecisions(data.decisions);const sel=$("game"
  chart($("chart"),g.history.map(h=>h.turn),ser,{xmax:g.max_turns,xname:"turno"});drawMap($("map"),g);
  $("dtitle").textContent=g.decisions?"Ultime decisioni dell'agente":"Strategia scelta a ogni decisione";$("choices").replaceChildren();
  if(!g.decisions)gantt($("gantt"),g);else if(!g.decisions.length)$("gantt").textContent=g.role==="teacher"?"In questa partita decide tutto l'AI integrata.":"Nessuna decisione ancora.";
- else{$("gantt").replaceChildren();table($("choices"),["Turno","Decisione","Scelta dell'agente","Avrebbe scelto l'AI integrata"],[...g.decisions].reverse().map(d=>[d.turn,KIND[d.type]||d.type,d.choice,d.teacher===d.choice?"la stessa":d.teacher]))}}
+ else{$("gantt").replaceChildren();table($("choices"),["Turno","Decisione","Scelta dell'agente","Avrebbe scelto l'AI integrata"],[...g.decisions].reverse().map(d=>[d.turn,KIND[d.type]||d.type,ITEM[d.choice]||d.choice,d.teacher===d.choice?"la stessa":ITEM[d.teacher]||d.teacher]))}}
  else $("status").textContent="Nessuna partita: avvia il training strategico";
  table($("summary"),["","Partite","Vittorie","Sconfitte","Avanti ai punti","Dietro ai punti","% vittorie","Quota punteggio"],Object.entries(data.summary).map(([k,s])=>[role(k),s.n,s.win,s.loss,s.ahead,s.behind,pct(s.win_rate),pct(s.share)]));
  $("rtitle").textContent=`Vittorie in training (media delle ultime ${data.window} partite)`;

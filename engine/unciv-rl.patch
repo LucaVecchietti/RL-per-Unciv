@@ -12,16 +12,17 @@ index 4785621fed4d1ea3b510ab09c56dad236c07c6bc..a4fcd0c5a61eccdebb4ffff2e426eef5
          "implementation"("com.badlogicgames.gdx:gdx-tools:$gdxVersion") {
 diff --git a/core/src/com/unciv/logic/automation/RlDecider.kt b/core/src/com/unciv/logic/automation/RlDecider.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8a0c66e19bfc80119558e2f6f3a862d4c7c9995
+index 0000000000000000000000000000000000000000..d8ae0fb2ddb798b264fe9ce75bbae5601d78e467
 --- /dev/null
 +++ b/core/src/com/unciv/logic/automation/RlDecider.kt
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,25 @@
 +package com.unciv.logic.automation
 +
 +import com.unciv.logic.city.City
 +import com.unciv.logic.civilization.Civilization
 +import com.unciv.models.ruleset.IConstruction
 +import com.unciv.models.stats.INamed
++import com.unciv.models.stats.Stat
 +import com.unciv.models.stats.Stats
 +
 +/**
@@ -29,13 +30,94 @@ index 0000000000000000000000000000000000000000..c8a0c66e19bfc80119558e2f6f3a862d
 + * del motore ("maestro"); l'implementazione può registrarla oppure sostituirla con quella dell'agente.
 + */
 +interface RlDecider {
++    /** Vero se le decisioni [type] vanno chieste; dove il flusso dell'agente è diverso, altrimenti resta quello originale. */
++    fun handles(type: String): Boolean
++
 +    fun <T : INamed> choose(type: String, civInfo: Civilization, options: List<T>, teacher: T): T
 +
 +    /** Cosa costruire in [city]. [effects]: variazione stimata delle rese della città per ogni edificio. */
 +    fun chooseConstruction(city: City, options: List<IConstruction>, teacher: IConstruction, effects: Map<String, Stats>): IConstruction
++
++    /** Quale acquisto fare con [stat]; restituisce l'indice in [options] (la prima è sempre "non comprare"). */
++    fun choosePurchase(civInfo: Civilization, stat: Stat, options: List<RlPurchase>, teacher: Int): Int
++}
+diff --git a/core/src/com/unciv/logic/automation/RlPurchases.kt b/core/src/com/unciv/logic/automation/RlPurchases.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..8ac8e779a4eb5b9be26a9ec206c181da9fabbba0
+--- /dev/null
++++ b/core/src/com/unciv/logic/automation/RlPurchases.kt
+@@ -0,0 +1,69 @@
++package com.unciv.logic.automation
++
++import com.unciv.logic.automation.city.ConstructionAutomation
++import com.unciv.logic.city.City
++import com.unciv.logic.civilization.Civilization
++import com.unciv.logic.map.tile.Tile
++import com.unciv.models.ruleset.Building
++import com.unciv.models.ruleset.INonPerpetualConstruction
++import com.unciv.models.stats.Stat
++import com.unciv.models.stats.Stats
++
++/** RL: un acquisto possibile. Senza [city] = non comprare; con [tile] = casella; altrimenti [construction]. */
++class RlPurchase(val city: City?, val construction: INonPerpetualConstruction?, val tile: Tile?, val cost: Int, val effect: Stats?) {
++    fun isSame(other: RlPurchase) = city == other.city && construction?.name == other.construction?.name && tile == other.tile
++}
++
++/** RL: spesa di oro o fede, un acquisto alla volta, finché l'agente sceglie di non comprare o non può più permettersi nulla. */
++object RlPurchases {
++    val nothing = RlPurchase(null, null, null, 0, null)
++
++    /** [teacher]: acquisto che farebbe l'automazione nella situazione attuale, null = nessuno. */
++    fun spend(civ: Civilization, decider: RlDecider, stat: Stat, teacher: () -> RlPurchase?) {
++        val effects = HashMap<City, HashMap<String, Stats>>()
++        val failed = ArrayList<RlPurchase>()
++        while (true) {
++            val options = listOf(nothing) + legalPurchases(civ, stat, effects).filter { option -> failed.none { it.isSame(option) } }
++            if (options.size == 1) return
++            val suggestion = teacher()
++            val teacherIndex = options.indexOfFirst { suggestion != null && it.isSame(suggestion) }.coerceAtLeast(0)
++            val chosen = options[decider.choosePurchase(civ, stat, options, teacherIndex)]
++            val city = chosen.city ?: return
++            if (chosen.tile != null) city.expansion.buyTile(chosen.tile)
++            else {
++                val constructions = city.cityConstructions
++                val position = constructions.constructionQueue.indexOf(chosen.construction!!.name)
++                if (!constructions.purchaseConstruction(chosen.construction, position, true, stat)) failed.add(chosen)
++            }
++            effects.remove(city)
++        }
++    }
++
++    private fun legalPurchases(civ: Civilization, stat: Stat, effects: HashMap<City, HashMap<String, Stats>>): List<RlPurchase> {
++        val reserve = if (stat == Stat.Gold) civ.gold else civ.religionManager.storedFaith
++        val result = ArrayList<RlPurchase>()
++        if (reserve <= 0) return result
++        for (city in civ.cities) {
++            val ruleset = city.getRuleset()
++            val candidates = ruleset.buildings.values.asSequence<INonPerpetualConstruction>() + ruleset.units.values
++            val affordable = candidates.mapNotNull { construction ->
++                if (!construction.canBePurchasedWithStat(city, stat)) return@mapNotNull null
++                val cost = construction.getStatBuyCost(city, stat) ?: return@mapNotNull null
++                // costo 0: comprabile all'infinito, il ciclo non finirebbe
++                if (cost !in 1..reserve || !city.cityConstructions.isConstructionPurchaseAllowed(construction, stat, cost)) null
++                else construction to cost
++            }.toList()
++            val known = effects.getOrPut(city) { HashMap() }
++            val missing = affordable.mapNotNull { it.first as? Building }.filter { it.name !in known }
++            if (missing.isNotEmpty()) known.putAll(ConstructionAutomation(city.cityConstructions).rlBuildingEffects(missing))
++            affordable.mapTo(result) { (construction, cost) -> RlPurchase(city, construction, null, cost, known[construction.name]) }
++            if (stat != Stat.Gold) continue
++            for (tile in city.getCenterTile().getTilesInDistance(city.getWorkRange())) {
++                if (!tile.isExplored(civ) || !city.expansion.canBuyTile(tile)) continue
++                val cost = city.expansion.getGoldCostOfTile(tile)
++                if (cost in 1..reserve) result.add(RlPurchase(city, null, tile, cost, tile.stats.getTileStats(civ)))
++            }
++        }
++        return result
++    }
 +}
 diff --git a/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt b/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
-index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..d645bc9226330583e14c73ce285f077f812af237 100644
+index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..4e5a609f0d713441caed904daa07f6566aa39f4f 100644
 --- a/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
 @@ -36,6 +36,9 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
@@ -80,7 +162,7 @@ index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..d645bc9226330583e14c73ce285f077f
  
          // Do not notify while in resistance (you can't do anything about it) - still notify for puppets ("annex already!")
          // Also do not notify while city screen open - might be a buying spree, not helpful
-@@ -157,6 +167,19 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
+@@ -157,6 +167,24 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
          )
      }
  
@@ -90,17 +172,22 @@ index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..d645bc9226330583e14c73ce285f077f
 +        val buildings = ruleset.buildings.values.filter { it.isBuildable(cityConstructions) }
 +        val options = buildings + ruleset.units.values.filter { it.isBuildable(cityConstructions) } +
 +            PerpetualConstruction.perpetualConstructionsMap.values.filter { it.isBuildable(cityConstructions) }
++        return decider.chooseConstruction(city, options, teacher, rlBuildingEffects(buildings))
++    }
++
++    /** RL: variazione stimata delle rese della città per ogni edificio di [buildings]. */
++    fun rlBuildingEffects(buildings: List<Building>): Map<String, Stats> {
 +        val localUniqueCache = LocalUniqueCache()
 +        for (building in buildings) rlEffects.getOrPut(building.name) {
 +            getStatDifferenceFromBuilding(building.name, localUniqueCache).also { it.add(getBuildingStatsFromUniques(building, it)) }
 +        }
-+        return decider.chooseConstruction(city, options, teacher, rlEffects)
++        return rlEffects
 +    }
 +
      private fun addMilitaryUnitChoice() {
          if (!isAtWar && !cityIsOverAverageProduction) return // don't make any military units here. Infrastructure first!
          // There is a risk however, that these cities run out of things to build, and start to construct nothing
-@@ -346,6 +369,7 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
+@@ -346,6 +374,7 @@ class ConstructionAutomation(val cityConstructions: CityConstructions) {
      private fun applyBuildingStats(building: Building, localUniqueCache: LocalUniqueCache): Float {
          val buildingStats = getStatDifferenceFromBuilding(building.name, localUniqueCache)
          buildingStats.add(getBuildingStatsFromUniques(building, buildingStats))
@@ -174,6 +261,148 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..5c15ffa446e29f7f79aeba93b08f626d
              bestCity.cityConstructions.setCurrentConstruction(settlerUnits.minByOrNull { it.cost }!!.name)
      }
  
+diff --git a/core/src/com/unciv/logic/automation/civilization/ReligionAutomation.kt b/core/src/com/unciv/logic/automation/civilization/ReligionAutomation.kt
+index 470bd52ec8315f8b9cb8c1753418e7f06587181a..45759be87aeafa8e842b0fcd3ef24b06c978639a 100644
+--- a/core/src/com/unciv/logic/automation/civilization/ReligionAutomation.kt
++++ b/core/src/com/unciv/logic/automation/civilization/ReligionAutomation.kt
+@@ -1,6 +1,8 @@
+ package com.unciv.logic.automation.civilization
+ 
+ import com.unciv.Constants
++import com.unciv.logic.automation.RlPurchase
++import com.unciv.logic.automation.RlPurchases
+ import com.unciv.logic.city.City
+ import com.unciv.logic.civilization.Civilization
+ import com.unciv.logic.civilization.managers.ReligionState
+@@ -8,6 +10,7 @@ import com.unciv.logic.map.tile.Tile
+ import com.unciv.models.Counter
+ import com.unciv.models.ruleset.Belief
+ import com.unciv.models.ruleset.BeliefType
++import com.unciv.models.ruleset.INonPerpetualConstruction
+ import com.unciv.models.ruleset.unique.GameContext
+ import com.unciv.models.ruleset.unique.UniqueType
+ import com.unciv.models.stats.Stat
+@@ -21,6 +24,26 @@ object ReligionAutomation {
+     // region faith spending
+ 
+     fun spendFaithOnReligion(civInfo: Civilization) {
++        val decider = civInfo.rlDecider
++        if (decider == null || !decider.handles("buyfaith")) return automateFaith(civInfo)
++        RlPurchases.spend(civInfo, decider, Stat.Faith) {
++            rlSuggestion = null
++            rlOnlySuggest = true
++            try { automateFaith(civInfo) } finally { rlOnlySuggest = false }
++            rlSuggestion
++        }
++    }
++
++    /** RL: mentre è attivo, gli acquisti di fede non vengono eseguiti: il primo finisce in [rlSuggestion]. */
++    private var rlOnlySuggest = false
++    private var rlSuggestion: RlPurchase? = null
++
++    private fun buyWithFaith(city: City, construction: INonPerpetualConstruction) {
++        if (!rlOnlySuggest) city.cityConstructions.purchaseConstruction(construction, -1, true, Stat.Faith)
++        else if (rlSuggestion == null) rlSuggestion = RlPurchase(city, construction, null, 0, null)
++    }
++
++    private fun automateFaith(civInfo: Civilization) {
+         if (civInfo.cities.isEmpty()) return
+ 
+         // Save for great prophet
+@@ -85,7 +108,7 @@ object ReligionAutomation {
+                 .filter { (it.getStatBuyCost(city, Stat.Faith) ?: return@filter false) <= civInfo.religionManager.storedFaith }
+                 .minByOrNull { it.getStatBuyCost(city, Stat.Faith)!! }
+                 ?: continue
+-            city.cityConstructions.purchaseConstruction(buildingToBePurchased, -1, true, Stat.Faith)
++            buyWithFaith(city, buildingToBePurchased)
+             return
+         }
+     }
+@@ -132,7 +155,7 @@ object ReligionAutomation {
+             else -> validCitiesToBuy.first()
+         }
+ 
+-        cityToBuyMissionary.cityConstructions.purchaseConstruction(missionaryConstruction, -1, true, Stat.Faith)
++        buyWithFaith(cityToBuyMissionary, missionaryConstruction)
+         return
+     }
+ 
+@@ -147,7 +170,7 @@ object ReligionAutomation {
+             .filter { (greatProphetUnit.getStatBuyCost(it, Stat.Faith) ?: return@filter false) <= civInfo.religionManager.storedFaith }
+             .minByOrNull { greatProphetUnit.getStatBuyCost(it, Stat.Faith)!! }
+             ?: return
+-        cityToBuyGreatProphet.cityConstructions.purchaseConstruction(greatProphetUnit, -1, true, Stat.Faith)
++        buyWithFaith(cityToBuyGreatProphet, greatProphetUnit)
+     }
+ 
+     private fun buyInquisitorNear(civInfo: Civilization, city: City) {
+@@ -178,7 +201,7 @@ object ReligionAutomation {
+         val cityToBuy = validCitiesToBuy
+             .minByOrNull { it.getCenterTile().aerialDistanceTo(city.getCenterTile()) } ?: return
+ 
+-        cityToBuy.cityConstructions.purchaseConstruction(inquisitorConstruction, -1, true, Stat.Faith)
++        buyWithFaith(cityToBuy, inquisitorConstruction)
+     }
+ 
+     private fun buyGreatPerson(civInfo: Civilization) {
+@@ -201,7 +224,7 @@ object ReligionAutomation {
+ 
+         val cityToBuy = validCitiesToBuy.first()
+ 
+-        cityToBuy.cityConstructions.purchaseConstruction(greatPersonConstruction, -1, true, Stat.Faith)
++        buyWithFaith(cityToBuy, greatPersonConstruction)
+     }
+ 
+     // endregion
+diff --git a/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt b/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt
+index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..4641c5f516e7df20d671ca4229450d767ecc3c7f 100644
+--- a/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt
++++ b/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt
+@@ -1,5 +1,7 @@
+ package com.unciv.logic.automation.civilization
+ 
++import com.unciv.logic.automation.RlPurchase
++import com.unciv.logic.automation.RlPurchases
+ import com.unciv.logic.automation.unit.UnitAutomation
+ import com.unciv.logic.city.City
+ import com.unciv.logic.civilization.Civilization
+@@ -24,6 +26,10 @@ object UseGoldAutomation {
+         if (civ.isMajorCiv())
+             useGoldForCityStates(civ)
+ 
++        val decider = civ.rlDecider
++        if (decider != null && decider.handles("buygold"))
++            return RlPurchases.spend(civ, decider, Stat.Gold) { rlSuggestion(civ) }
++
+         for (city in civ.cities.sortedByDescending { it.cityStats.currentCityStats.production }) {
+             // Low production cities are disallowed from building military and world wonders, and have low priority for xp buildings
+             val construction = city.cityConstructions.getCurrentConstruction()
+@@ -37,6 +43,25 @@ object UseGoldAutomation {
+         maybeBuyCityTiles(civ)
+     }
+ 
++    /** RL: primo acquisto che farebbe [useGold] adesso, con gli stessi criteri e lo stesso ordine. */
++    private fun rlSuggestion(civ: Civilization): RlPurchase? {
++        for (city in civ.cities.sortedByDescending { it.cityStats.currentCityStats.production }) {
++            val construction = city.cityConstructions.getCurrentConstruction() as? INonPerpetualConstruction ?: continue
++            val cost = construction.getStatBuyCost(city, Stat.Gold) ?: continue
++            if (!city.cityConstructions.isConstructionPurchaseAllowed(construction, Stat.Gold, cost)) continue
++            if (civ.gold < cost || construction.hurryCostModifier > 10) continue
++            return RlPurchase(city, construction, null, cost, null)
++        }
++        if (civ.gameInfo.turns < (civ.gameInfo.speed.scienceCostModifier * 20).toInt()) return null
++        for ((tile, cities) in getHighlyDesirableTilesToCityMap(civ)) {
++            val city = cities.minBy { it.getCenterTile().aerialDistanceTo(tile) }
++            if (!city.expansion.canBuyTile(tile)) continue
++            val cost = city.expansion.getGoldCostOfTile(tile)
++            if (cost <= civ.gold) return RlPurchase(city, null, tile, cost, null)
++        }
++        return null
++    }
++
+ 
+     private fun useGoldForCityStates(civ: Civilization) {
+         // RARE EDGE CASE: If you ally with a city-state, you may reveal more map that includes ANOTHER civ!
 diff --git a/core/src/com/unciv/logic/civilization/Civilization.kt b/core/src/com/unciv/logic/civilization/Civilization.kt
 index 3b013ba9094f370bf18c7c7980a8b7617b57cd2a..52207399a845b9eabb65b66f2d4d7ddf422d2e02 100644
 --- a/core/src/com/unciv/logic/civilization/Civilization.kt
@@ -646,15 +875,16 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..6f86a1409513aef9168c43c914dd8766
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..40fb22839208edc2ad87b39019f03afe57a543c8
+index 0000000000000000000000000000000000000000..62bd4a7d711e5a0a83eba55697ad64a151f0080e
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,240 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
 +import com.unciv.logic.GameInfo
 +import com.unciv.logic.automation.RlDecider
++import com.unciv.logic.automation.RlPurchase
 +import com.unciv.logic.city.City
 +import com.unciv.logic.civilization.Civilization
 +import com.unciv.logic.civilization.PlayerType
@@ -665,6 +895,7 @@ index 0000000000000000000000000000000000000000..40fb22839208edc2ad87b39019f03afe
 +import com.unciv.models.ruleset.Policy
 +import com.unciv.models.ruleset.Ruleset
 +import com.unciv.models.ruleset.tech.Technology
++import com.unciv.models.ruleset.tile.ResourceType
 +import com.unciv.models.ruleset.unique.UniqueType
 +import com.unciv.models.ruleset.unit.BaseUnit
 +import com.unciv.models.stats.INamed
@@ -697,17 +928,40 @@ index 0000000000000000000000000000000000000000..40fb22839208edc2ad87b39019f03afe
 +                ",\"city\":" + describeCity(city))
 +        }
 +
++    /** Solo se affidati: gli acquisti dell'agente seguono un flusso diverso da quello del motore. */
++    override fun handles(type: String) = type in agentTypes
++
++    override fun choosePurchase(civInfo: Civilization, stat: Stat, options: List<RlPurchase>, teacher: Int): Int {
++        val type = "buy" + stat.name.lowercase()
++        return askIndex(type, teacher) {
++            val cities = options.mapNotNull { it.city }.distinct()
++            val units = civInfo.units.getCivUnits().toList()
++            val reserves = listOf(civInfo.gold, civInfo.religionManager.storedFaith, units.count { it.isMilitary() },
++                units.count { it.cache.hasUniqueToBuildImprovements }, units.count { it.hasUnique(UniqueType.FoundCity) },
++                civInfo.stats.getUnitSupplyDeficit())
++            describe(type, civInfo, options.map { describePurchase(it, cities) }, teacher,
++                ",\"reserves\":$reserves,\"places\":${cities.map { describePlace(it) }}")
++        }
++    }
++
 +    private fun <T : INamed> ask(type: String, options: List<T>, teacher: T, description: (Int) -> String): T {
-+        val recording = agentTypes.isEmpty()
-+        if (!recording && type !in agentTypes) return teacher
 +        val teacherIndex = options.indexOfFirst { it.name == teacher.name }
-+        check(teacherIndex >= 0) { "scelta del maestro ${teacher.name} assente dalle opzioni ($type)" }
++        if (teacherIndex < 0) {
++            check(agentTypes.isNotEmpty() && type !in agentTypes) { "scelta del maestro ${teacher.name} assente dalle opzioni ($type)" }
++            return teacher
++        }
++        return options[askIndex(type, teacherIndex, description)]
++    }
++
++    private fun askIndex(type: String, teacherIndex: Int, description: (Int) -> String): Int {
++        val recording = agentTypes.isEmpty()
++        if (!recording && type !in agentTypes) return teacherIndex
 +        println((if (recording) "D " else "Q ") + description(teacherIndex))
-+        if (recording) return teacher
++        if (recording) return teacherIndex
 +        System.out.flush()
 +        val answer = reader.readLine() ?: throw Aborted()
 +        if (!answer.startsWith("act ")) throw Aborted()
-+        return options[answer.removePrefix("act ").trim().toInt()]
++        return answer.removePrefix("act ").trim().toInt()
 +    }
 +
 +    fun play(maxTurns: Int) {
@@ -782,19 +1036,62 @@ index 0000000000000000000000000000000000000000..40fb22839208edc2ad87b39019f03afe
 +        return "[${quote(option.name)}," + (numbers + Stat.entries.map { rounded(effect?.get(it) ?: 0f) }).joinToString(",") + "]"
 +    }
 +
++    /**
++     * Nome ("Nothing" = non comprare, "Tile" = casella), indice della città in "places" (-1 = nessuna), genere (0-4 come le costruzioni,
++     * 6 casella, 7 niente), costo, 1 se è ciò che la città sta costruendo, turni per costruirla, forza, forza a distanza, difese (vita, forza),
++     * distanza della casella, risorsa (0 nessuna, 1 bonus, 2 strategica, 3 lusso), meraviglia naturale, effetto sulle rese o rese della casella.
++     */
++    private fun describePurchase(option: RlPurchase, cities: List<City>): String {
++        val city = option.city
++        val construction = option.construction
++        val tile = option.tile
++        val unit = construction as? BaseUnit
++        val building = construction as? Building
++        val kind = when {
++            building != null -> if (building.isWonder) 1 else if (building.isNationalWonder) 2 else 0
++            unit != null -> if (unit.isMilitary) 3 else 4
++            tile != null -> 6
++            else -> 7
++        }
++        val resource = tile?.tileResource?.takeIf { city!!.civ.canSeeResource(it) }
++        val numbers = listOf(cities.indexOf(city), kind, option.cost,
++            if (construction != null && city!!.cityConstructions.currentConstructionName() == construction.name) 1 else 0,
++            if (construction != null) city!!.cityConstructions.turnsToConstruction(construction.name) else 0,
++            unit?.strength ?: 0, unit?.rangedStrength ?: 0, building?.cityHealth ?: 0, building?.cityStrength?.toInt() ?: 0,
++            tile?.aerialDistanceTo(city!!.getCenterTile()) ?: 0,
++            when (resource?.resourceType) { null -> 0; ResourceType.Bonus -> 1; ResourceType.Strategic -> 2; ResourceType.Luxury -> 3 },
++            if (tile?.naturalWonder != null) 1 else 0)
++        val name = construction?.name ?: if (tile != null) "Tile" else "Nothing"
++        return "[${quote(name)}," + (numbers + Stat.entries.map { rounded(option.effect?.get(it) ?: 0f) }).joinToString(",") + "]"
++    }
++
++    /** Città in cui si compra: popolazione, capitale, vita, forza, distanza dal rivale, unità proprie e nemiche vicine, rese. */
++    private fun describePlace(city: City): String {
++        val stats = city.cityStats.currentCityStats
++        val numbers = listOf<Number>(city.population.population, if (city.isCapital()) 1 else 0, city.health, city.getStrength().toInt(),
++            enemyDistance(city), nearbyUnits(city, own = true), nearbyUnits(city, own = false))
++        return (numbers + Stat.entries.map { rounded(stats[it]) }).toString()
++    }
++
++    private fun opponentOf(civ: Civilization) = game.civilizations.first { it.isMajorCiv() && it != civ }
++
++    /** Distanza dalla più vicina città avversaria già scoperta, -1 = nessuna. */
++    private fun enemyDistance(city: City): Int = opponentOf(city.civ).cities.map { it.getCenterTile() }
++        .filter { it.isExplored(city.civ) }.minOfOrNull { it.aerialDistanceTo(city.getCenterTile()) } ?: -1
++
++    private fun nearbyUnits(city: City, own: Boolean): Int {
++        val owner = if (own) city.civ else opponentOf(city.civ)
++        return city.getCenterTile().getTilesInDistance(4).count { it.militaryUnit?.civ == owner && (own || it.isVisible(city.civ)) }
++    }
++
 +    private fun describeCity(city: City): String {
 +        val civ = city.civ
 +        val stats = city.cityStats.currentCityStats
 +        val units = civ.units.getCivUnits().toList()
-+        val enemy = game.civilizations.first { it.isMajorCiv() && it != civ }
-+        val center = city.getCenterTile()
-+        // solo città avversarie già scoperte
-+        val distance = enemy.cities.filter { it.getCenterTile().isExplored(civ) }.minOfOrNull { it.getCenterTile().aerialDistanceTo(center) } ?: -1
 +        val numbers = listOf<Number>(city.population.population, city.population.foodStored, city.population.getFoodToNextPopulation(),
 +            if (city.isCapital()) 1 else 0, if (city.isCoastal()) 1 else 0, city.health, 200 + city.cityConstructions.getBuiltBuildings().sumOf { it.cityHealth }, city.getStrength().toInt(),
-+            rounded(civ.cities.map { it.cityStats.currentCityStats.production }.average().toFloat()), distance,
-+            center.getTilesInDistance(4).count { it.militaryUnit?.civ == civ },
-+            center.getTilesInDistance(4).count { tile -> tile.militaryUnit?.let { it.civ == enemy && tile.isVisible(civ) } == true },
++            rounded(civ.cities.map { it.cityStats.currentCityStats.production }.average().toFloat()), enemyDistance(city),
++            nearbyUnits(city, own = true), nearbyUnits(city, own = false),
 +            units.count { it.isMilitary() }, units.count { it.cache.hasUniqueToBuildImprovements }, units.count { it.cache.hasUniqueToCreateWaterImprovements },
 +            units.count { it.hasUnique(UniqueType.FoundCity) }, civ.stats.getUnitSupplyDeficit())
 +        val elsewhere = civ.cities.filter { it != city }.map { quote(it.cityConstructions.currentConstructionName()) }

@@ -11,6 +11,10 @@ RANKING_SIZE = 10
 _STATS = 7            # rese di una città (ordine di Stat nel motore)
 _CITY_NUMBERS = 17    # numeri descrittivi della città (RlSession.describeCity)
 _CONSTRUCTION_KINDS = 6
+_PURCHASE_KINDS = 8    # generi di acquisto (RlSession.describePurchase)
+_RESOURCES = 4         # nessuna, bonus, strategica, lusso
+_PLACE_NUMBERS = 14    # descrizione della città in cui si compra (RlSession.describePlace)
+_RESERVES = 6          # riserve di oro e fede, unità possedute
 
 Encoded = tuple[np.ndarray, np.ndarray, np.ndarray]
 
@@ -98,7 +102,46 @@ class CityEncoder(CivEncoder):
         return state, ids, np.concatenate([_squash(np.delete(values, 2, axis=1)), kinds, elsewhere], axis=1)
 
 
-ENCODERS = {encoder.domain: encoder for encoder in (CivEncoder, CityEncoder)}
+class BuyEncoder(CivEncoder):
+    """Acquisti con oro e fede: ogni opzione è "non comprare" oppure un oggetto (o una casella) in una città."""
+
+    domain = "buy"
+    types = ("buygold", "buyfaith")
+    option_features = 9 + _STATS + _PURCHASE_KINDS + _RESOURCES + _PLACE_NUMBERS
+
+    def __init__(self, vocabulary: dict) -> None:
+        super().__init__(vocabulary)
+        self.known = self.index
+        self.index = {name: i for i, name in enumerate(
+            vocabulary["buildings"] + vocabulary["units"] + ["Nothing", "Tile"])}
+
+    @property
+    def state_size(self) -> int:
+        """Dimensione del vettore di stato."""
+        return self._scalars + len(self.types) + len(self.known) + _RESERVES
+
+    def encode(self, decision: dict) -> Encoded:
+        """Restituisce (stato, indici delle opzioni, caratteristiche delle opzioni)."""
+        kind = np.array([float(decision["type"] == name) for name in self.types], dtype=np.float32)
+        state = np.concatenate([
+            *self._civ_state(decision), kind, _owned(self.known, decision["techs"] + decision["policies"]),
+            _squash(decision["reserves"])])
+        options = decision["options"]
+        ids = np.array([self.index[o[0]] for o in options], dtype=np.int64)
+        values = np.array([o[1:] for o in options], dtype=np.float32)
+        place, kinds, cost, current, resource, wonder = (values[:, i] for i in (0, 1, 2, 3, 10, 11))
+        reserve = decision["reserves"][self.types.index(decision["type"])]
+        # l'ultima riga, tutta zeri, vale per l'opzione senza città (indice -1)
+        places = _squash(np.array([*decision["places"], [0] * _PLACE_NUMBERS], dtype=np.float32))
+        features = np.concatenate([
+            np.stack([cost / max(reserve, 1), current, wonder], axis=1),
+            _squash(np.concatenate([cost[:, None], values[:, 4:9]], axis=1)), _squash(values[:, 12:]),
+            np.eye(_PURCHASE_KINDS, dtype=np.float32)[kinds.astype(int)],
+            np.eye(_RESOURCES, dtype=np.float32)[resource.astype(int)], places[place.astype(int)]], axis=1)
+        return state, ids, features.astype(np.float32)
+
+
+ENCODERS = {encoder.domain: encoder for encoder in (CivEncoder, CityEncoder, BuyEncoder)}
 
 
 def collate(encoded: Sequence[Encoded]) -> tuple[torch.Tensor, ...]:

@@ -5,7 +5,7 @@ import sys
 import pytest
 import torch
 
-from src.agents.decision_policy import CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, collate
+from src.agents.decision_policy import BuyEncoder, CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, collate
 from src.envs.decision_game import DecisionGame, EngineError
 from src.utils.game_pool import run_games
 
@@ -164,3 +164,27 @@ def test_networks_saved_before_domains_existed_still_load(tmp_path):
     del data["domain"]
     torch.save(data, tmp_path / "p.pt")
     assert DecisionPolicy.load(tmp_path / "p.pt").encoder.domain == "civ"
+
+
+def make_purchase(kind="buygold", places=((3,) * 14,)):
+    options = [["Nothing", -1, 7] + [0] * 17, ["Granary", 0, 0, 50, 1] + [0] * 8 + [0.0, 2.0] + [0.0] * 5,
+               ["Tile", 0, 6, 100, 0, 0, 0, 0, 0, 0, 2, 3, 1] + [1.0] * 7]
+    return {**make_decision(kind, ()), "options": options, "reserves": [200, 400, 2, 1, 0, 0],
+            "places": [list(p) for p in places]}
+
+
+def test_buy_encoder_describes_purchases():
+    encoder = BuyEncoder(VOCABULARY)
+    state, ids, features = encoder.encode(make_purchase())
+    assert state.shape == (encoder.state_size,) and ids.tolist() == [0 + len(encoder.index) - 2, 0, len(encoder.index) - 1]
+    assert features.shape == (3, encoder.option_features)
+    assert features[:, 0].tolist() == [0.0, 0.25, 0.5]              # costo rispetto all'oro disponibile
+    assert features[:, 1].tolist() == [0.0, 1.0, 0.0]               # già in costruzione
+    assert features[0, -14:].tolist() == [0.0] * 14                 # "non comprare" non ha città
+    assert (features[1:, -14:] > 0).all()
+    assert encoder.encode(make_purchase("buyfaith"))[2][:, 0].tolist() == [0.0, 0.125, 0.25]
+
+
+def test_buy_network_scores_every_purchase():
+    policy = DecisionPolicy(BuyEncoder(VOCABULARY), hidden=16, embedding=4).eval()
+    assert policy.choose(make_purchase()) in range(3)

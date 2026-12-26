@@ -8,7 +8,7 @@ import torch
 
 from src.agents.decision_policy import CivEncoder, DecisionPolicy, collate
 from tests.test_decisions import VOCABULARY, make_decision
-from train_decision_rl import advantages, build_batch, predict, update
+from train_decision_rl import advantages, build_batch, compact, predict, update
 
 HYPER = {"epochs": 4, "batch_size": 64, "clip": 0.2, "value_weight": 0.5, "reference_weight": 0.0, "max_grad_norm": 0.5}
 
@@ -41,3 +41,15 @@ def test_predict_in_blocks_matches_single_pass():
     inputs = collate([policy.encoder.encode(make_decision(opponent=[i] * 10)) for i in range(5)])
     for blocks, whole in zip(predict(policy, inputs, size=2), policy(*inputs)):
         assert torch.allclose(blocks, whole, atol=1e-5)
+
+
+def test_compact_decisions_and_block_size_do_not_change_the_batch():
+    torch.manual_seed(0)
+    policy = DecisionPolicy(CivEncoder(VOCABULARY), hidden=16, embedding=4).eval()
+    wide = {**make_decision(options=(("Pottery", 1), ("Mining", 2), ("Agriculture", 3))), "action": 2}
+    games = [([{**make_decision(), "action": 1}, wide], {"won": True}), ([{**make_decision(), "action": 0}], {"won": False})]
+    whole = build_batch(policy, policy, games, 0.95)
+    small = build_batch(policy, policy, [([compact(d, policy) for d in ds], r) for ds, r in games], 0.95, size=1)
+    for key in ("action", "old", "gain", "target"):
+        assert torch.allclose(whole[key], small[key], atol=1e-2)
+    assert torch.allclose(whole["reference"][1], small["reference"][1], atol=1e-2)

@@ -78,6 +78,16 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Non verificato con le città: altri avversari e altre difficoltà.
 - TODO: B2 (acquisti, caselle lavorate e specialisti, annessioni, vendita edifici); resta al motore anche `trainSettler`.
 
+### Tappa B2 — acquisti con oro e fede (in corso)
+- Motore: `RlPurchases.kt` (nuovo), agganci in `UseGoldAutomation` e `ReligionAutomation`, decisioni `buygold` e `buyfaith`. Opzioni: "non comprare" più ogni acquisto legale e alla portata (edifici, unità, caselle) in tutte le città; si ripete finché si sceglie di non comprare.
+- Se gli acquisti non sono affidati all'agente (`handles`), resta il codice originale: i confronti precedenti restano validi. Con la registrazione completa (`-`) gli acquisti non vengono emessi.
+- Differenza voluta rispetto al motore: il maestro rivaluta la situazione dopo ogni acquisto invece di fare un solo giro di città, così la sua scelta dipende solo da ciò che la rete vede.
+- Python: `BuyEncoder` (ambito `buy`), etichette nella dashboard. Misura su 3 partite: 309-429 decisioni a partita, elenchi fino a 138 opzioni, 23-34 secondi a partita; il maestro non compra in circa l'80% dei casi con l'oro.
+- Aggiornamento RL: decisioni ridotte appena finita la partita (`compact`) e unite solo a piccoli blocchi. Picco misurato circa 1 GB con 25.200 decisioni di acquisto.
+- La stessa mappa giocata due volte con lo stesso JAR dà esiti diversi: il motore usa anche numeri casuali non legati al seed.
+- Restano al motore: potenziamento delle unità (Tappa D), regali alle città-stato (Tappa F).
+- TODO: 400 partite registrate, imitazione, RL, prova sulle 200 mappe (`acquistiimit_200`, `acquisti_200`).
+
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
 

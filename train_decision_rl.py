@@ -32,46 +32,61 @@ def predict(policy: DecisionPolicy, inputs: tuple[torch.Tensor, ...], size: int 
     return torch.cat([p[0] for p in parts]), torch.cat([p[1] for p in parts])
 
 
+def compact(decision: dict, policy: DecisionPolicy) -> dict:
+    """Solo ciò che serve all'aggiornamento: le decisioni complete di 64 partite occuperebbero oltre 1 GB."""
+    state, ids, features = policy.encoder.encode(decision)
+    return {"action": decision["action"], "encoded": (state.astype(np.float16), ids, features.astype(np.float16))}
+
+
 @torch.no_grad()
 def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: list[tuple[list[dict], dict]],
-                lam: float) -> dict[str, torch.Tensor]:
-    """Trasforma le partite giocate nei tensori per l'aggiornamento."""
+                lam: float, size: int = 512) -> dict:
+    """
+    Prepara l'aggiornamento dalle partite giocate (decisioni complete o ridotte da `compact`).
+
+    Le decisioni restano una per una in "rows": un tensore unico avrebbe per tutte la larghezza dell'elenco più lungo.
+    """
     encoded, actions, gains, targets = [], [], [], []
     for decisions, result in games:
         if not decisions:
             continue
-        rows = [policy.encoder.encode(d) for d in decisions]
-        values = torch.sigmoid(policy(*collate(rows))[1]).numpy().astype(np.float64)
+        rows = [d["encoded"] if "encoded" in d else policy.encoder.encode(d) for d in decisions]
+        values = torch.sigmoid(predict(policy, collate(rows))[1]).numpy().astype(np.float64)
         gain = advantages(values, float(result["won"]), lam)
         encoded += rows
         actions += [d["action"] for d in decisions]
         gains.append(gain)
         targets.append(np.clip(values + gain, 0.0, 1.0))
-    states, ids, features, mask = collate(encoded)
     action = torch.tensor(actions)
-    old = F.log_softmax(predict(policy, (states, ids, features, mask))[0], dim=1)
+    old = torch.zeros(len(encoded))
+    known = torch.zeros(len(encoded), max(len(ids) for _, ids, _ in encoded))
+    for i in range(0, len(encoded), size):
+        inputs = collate(encoded[i:i + size])
+        width = inputs[1].shape[1]
+        logs = F.log_softmax(policy(*inputs)[0], dim=1)
+        old[i:i + size] = logs.gather(1, action[i:i + size, None])[:, 0]
+        known[i:i + size, :width] = F.log_softmax(reference(*inputs)[0], dim=1)
     gain = torch.tensor(np.concatenate(gains), dtype=torch.float32)
-    return {"states": states, "ids": ids, "features": features, "mask": mask, "action": action,
-            "old": old.gather(1, action[:, None])[:, 0],
-            "reference": F.log_softmax(predict(reference, (states, ids, features, mask))[0], dim=1),
+    return {"rows": encoded, "action": action, "old": old, "reference": known,
             "gain": (gain - gain.mean()) / (gain.std() + 1e-8),
             "target": torch.tensor(np.concatenate(targets), dtype=torch.float32)}
 
 
-def update(policy: DecisionPolicy, optimizer: torch.optim.Optimizer, batch: dict[str, torch.Tensor],
+def update(policy: DecisionPolicy, optimizer: torch.optim.Optimizer, batch: dict,
            hyper: dict) -> dict[str, float]:
     """Alcune epoche di PPO, con penalità per l'allontanamento dal maestro."""
     policy.train()
     kl = torch.zeros(())
     for _ in range(hyper["epochs"]):
         for index in torch.randperm(len(batch["action"])).split(hyper["batch_size"]):
-            part = {k: v[index] for k, v in batch.items()}
-            logits, value = policy(part["states"], part["ids"], part["features"], part["mask"])
+            part = {k: v[index] for k, v in batch.items() if k != "rows"}
+            states, ids, features, mask = collate([batch["rows"][i] for i in index.tolist()])
+            logits, value = policy(states, ids, features, mask)
             logs = F.log_softmax(logits, dim=1)
             ratio = (logs.gather(1, part["action"][:, None])[:, 0] - part["old"]).exp()
             clipped = ratio.clamp(1 - hyper["clip"], 1 + hyper["clip"])
             actor = -torch.min(ratio * part["gain"], clipped * part["gain"]).mean()
-            kl = (logs.exp() * (logs - part["reference"])).masked_fill(~part["mask"], 0.0).sum(1).mean()
+            kl = (logs.exp() * (logs - part["reference"][:, :mask.shape[1]])).masked_fill(~mask, 0.0).sum(1).mean()
             loss = (actor + hyper["value_weight"] * F.binary_cross_entropy_with_logits(value, part["target"])
                     + hyper["reference_weight"] * kl)
             optimizer.zero_grad()
@@ -114,7 +129,7 @@ if __name__ == "__main__":
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
                                       [*trained, *others.types], choose,
                                       make_live_view(config, game.slot, "rl"), cfg["live"]["turns"])
-        return {"game": ([d for d in decisions if d["type"] in trained], result)}
+        return {"game": ([compact(d, policy) for d in decisions if d["type"] in trained], result)}
 
     while time.time() < deadline:
         iteration += 1
