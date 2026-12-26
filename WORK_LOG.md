@@ -103,7 +103,16 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Le reti possono ricevere civiltà, rivali e mappa (`DecisionPolicy.extended`): nuovi ingressi con peso zero, scelte invariate finché non si addestra.
 - `train_decision_rl.py --domain civ,city,buy,manage`: RL su più ambiti insieme, ogni partita addestra tutte le reti. Provato in piccolo su partite vere.
 - Limite noto: i cittadini si governano con l'orientamento della città, non casella per casella.
-- TODO: `maestro_vari` e `acquisti_vari` (120 partite varie), registrazione e imitazione di `manage`, RL congiunto su partite varie; poi le unità.
+- **Partite varie** (120 mappe, 32 civiltà, da 1 a 11 rivali): agente `acquisti_vari` 52 vinte (43%), maestro 30 (25%): +18,3 punti (errore standard 5,0). Il vantaggio regge fuori dal duello India-Roma. Per dimensione (agente / maestro): Tiny 22/13 su 40, Small 21/12 su 39, Medium 7/5 su 25, Large 2/0 su 11, Huge 0/0 su 5. Con 5 o più rivali 3/0 su 24: qui i numeri sono troppo piccoli per concludere.
+
+### Tappe C, D, E — unità (in corso)
+- Progetto in `md_file_x_claude_code/28_unita.md`. Motore: `RlUnits.kt` (nuovo). Decisione `unit` = fermarsi, muoversi, attaccare, costruire, azioni speciali; più `promote`, `upgrade`, `bombard`.
+- Registrazione: con `+unit` il motore osserva ogni azione elementare dell'automazione subito prima che venga eseguita. Su una partita, 8 azioni su circa 5.200 non erano nell'elenco (0,15%, tutte spostamenti).
+- `UnitActions.getUnitActions(unit)` senza tipo richiede l'interfaccia grafica: si chiede un tipo alla volta.
+- Python: `UnitEncoder` (ambito `unit`), `ArmyEncoder` (ambito `army`), registrazione di più ambiti nelle stesse partite, `decision.record_limits` (1.000 decisioni di unità a partita, campione uniforme). Scelta della rete: 0,3 ms.
+- Provato solo in piccolo (3 partite): il percorso registrazione → imitazione funziona, la qualità non è ancora misurata.
+- Restano al motore: paracadute, pattuglie aeree, bombe atomiche, scorte, regali di unità.
+- TODO: `gestione_200` e `gestione_vari`, registrazione (400 partite) e imitazione di `army` e `unit`, valutazione; campionamento delle decisioni di unità nell'RL; RL congiunto su partite varie.
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

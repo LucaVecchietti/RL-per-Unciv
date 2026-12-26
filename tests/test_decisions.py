@@ -7,12 +7,14 @@ import weakref
 import pytest
 import torch
 
-from src.agents.decision_policy import BuyEncoder, CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, ManageEncoder, collate
+from src.agents.decision_policy import (ArmyEncoder, BuyEncoder, CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, ManageEncoder,
+                                        UnitEncoder, collate)
 from src.envs.decision_game import DecisionGame, EngineError
 from src.utils.game_pool import run_games
 
 VOCABULARY = {"techs": [["Agriculture", 0], ["Pottery", 1], ["Mining", 1]], "policies": [["Liberty", 0], ["Honor", 0]],
-              "buildings": ["Granary", "Walls"], "units": ["Worker"], "perpetual": ["Science"]}
+              "buildings": ["Granary", "Walls"], "units": ["Worker"], "perpetual": ["Science"],
+              "improvements": ["Farm", "Repair"], "promotions": ["Shock I"]}
 
 
 def make_decision(kind="tech", options=(("Pottery", 22), ("Mining", 30)), opponent=None):
@@ -228,6 +230,33 @@ def test_manage_encoder_handles_each_kind_of_decision():
     assert DecisionPolicy(encoder, hidden=16, embedding=4).eval().choose(focus) in range(2)
 
 
+def make_unit_decision():
+    here = [0, 0, 5] + [1] * 17
+    options = [["Skip", *here], ["Move", 1, 1, 9, *[1] * 17], ["Attack", *here, 30, 12, 60, 100, 0, 0, 1, 0], ["Farm", *here, 6, 1, 0, 0]]
+    return {**{k: v for k, v in make_decision("unit", ()).items() if k not in ("techs", "policies")},
+            "options": options, "unit": "Worker", "unit_numbers": [100, 2] + [0] * 18 + here}
+
+
+def test_unit_encoder_compares_each_tile_with_the_current_one():
+    encoder = UnitEncoder(VOCABULARY)
+    state, ids, features = encoder.encode(make_unit_decision())
+    assert state.shape == (encoder.state_size,) and features.shape == (4, encoder.option_features)
+    assert len(set(ids.tolist())) == 4 and len(set(encoder.index.values())) == len(encoder.index)  # "Repair" compare in due elenchi
+    assert not features[0, 28:].any() and features[1, 30] > 0 and not features[1, 31:].any()
+    assert (features[2, 20:24] > 0).all() and not features[1, 20:28].any()
+    assert DecisionPolicy(encoder, hidden=16, embedding=4).eval().choose(make_unit_decision()) in range(4)
+
+
+def test_army_encoder_handles_each_kind_of_decision():
+    encoder = ArmyEncoder(VOCABULARY)
+    for decision in (make_management("promote", [["Shock I", -1, 90, 20, 0, 1]]),
+                     make_management("upgrade", [["Nothing", -1], ["Worker", -1, 80, 200, 8, 14, 0, 0, 100, 1]]),
+                     make_management("bombard", [["Nothing", -1], ["Attack", -1, 30, 80, 0, 0, 2, 1]], place=[5] * 19)):
+        state, ids, features = encoder.encode(decision)
+        assert state.shape == (encoder.state_size,)
+        assert features.shape == (len(decision["options"]), encoder.option_features)
+
+
 def test_scenario_reaches_the_engine(game, monkeypatch):
     from src.utils.scenarios import Scenario
     sent, original = [], game._send
@@ -241,7 +270,8 @@ def test_extended_network_sees_the_setting_without_changing_its_choices():
     setting = {"world": [3, 1, 0, 1, 900, 0], "nation": "Siam"}
     vocabulary = {**VOCABULARY, "nations": ["India", "Siam"]}
     cases = [(CivEncoder, make_decision()), (CityEncoder, make_build()), (BuyEncoder, make_purchase()),
-             (ManageEncoder, make_management("annex", [["Nothing", -1], ["Annex", -1]], place=[5] * 19))]
+             (ManageEncoder, make_management("annex", [["Nothing", -1], ["Annex", -1]], place=[5] * 19)),
+             (UnitEncoder, make_unit_decision())]
     for encoder, decision in cases:
         old = DecisionPolicy(encoder(VOCABULARY), hidden=16, embedding=4).eval()
         new = old.extended(vocabulary)

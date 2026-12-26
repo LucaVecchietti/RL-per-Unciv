@@ -144,14 +144,15 @@ index 0000000000000000000000000000000000000000..25c4d14eaeacd5897e51e45abdde7072
 +}
 diff --git a/core/src/com/unciv/logic/automation/RlDecider.kt b/core/src/com/unciv/logic/automation/RlDecider.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..0384e6bf4cabd0b3b5e911c95256d398a8f57d96
+index 0000000000000000000000000000000000000000..5f572882049948108f195e0b7bf3179255ecd1e8
 --- /dev/null
 +++ b/core/src/com/unciv/logic/automation/RlDecider.kt
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,32 @@
 +package com.unciv.logic.automation
 +
 +import com.unciv.logic.city.City
 +import com.unciv.logic.civilization.Civilization
++import com.unciv.logic.map.mapunit.MapUnit
 +import com.unciv.models.ruleset.IConstruction
 +import com.unciv.models.stats.INamed
 +import com.unciv.models.stats.Stat
@@ -172,6 +173,9 @@ index 0000000000000000000000000000000000000000..0384e6bf4cabd0b3b5e911c95256d398
 +
 +    /** Decisione generica: indice scelto in [options]. [city]: città a cui si riferisce, null = tutta la civiltà. */
 +    fun chooseOption(type: String, civInfo: Civilization, city: City?, options: List<RlOption>, teacher: Int): Int
++
++    /** Azione di [unit]; [teacher] = -1 se non si sa cosa farebbe l'automazione. In registrazione il risultato è ignorato. */
++    fun chooseUnitAction(unit: MapUnit, description: List<Number>, options: List<RlUnitOption>, teacher: Int): Int
 +
 +    /** Quale acquisto fare con [stat]; restituisce l'indice in [options] (la prima è sempre "non comprare"). */
 +    fun choosePurchase(civInfo: Civilization, stat: Stat, options: List<RlPurchase>, teacher: Int): Int
@@ -250,6 +254,266 @@ index 0000000000000000000000000000000000000000..8ac8e779a4eb5b9be26a9ec206c181da
 +        }
 +        return result
 +    }
++}
+diff --git a/core/src/com/unciv/logic/automation/RlUnits.kt b/core/src/com/unciv/logic/automation/RlUnits.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..67c83f260784cee685daab61ec820d242d1b7d42
+--- /dev/null
++++ b/core/src/com/unciv/logic/automation/RlUnits.kt
+@@ -0,0 +1,254 @@
++package com.unciv.logic.automation
++
++import com.unciv.logic.automation.unit.CityLocationTileRanker
++import com.unciv.logic.battle.AttackableTile
++import com.unciv.logic.battle.Battle
++import com.unciv.logic.battle.BattleDamage
++import com.unciv.logic.battle.CityCombatant
++import com.unciv.logic.battle.MapUnitCombatant
++import com.unciv.logic.battle.TargetHelper
++import com.unciv.logic.city.City
++import com.unciv.logic.civilization.Civilization
++import com.unciv.logic.map.mapunit.MapUnit
++import com.unciv.logic.map.tile.Tile
++import com.unciv.models.UnitAction
++import com.unciv.models.UnitActionType
++import com.unciv.models.UpgradeUnitAction
++import com.unciv.models.ruleset.unique.UniqueType
++import com.unciv.models.stats.Stat
++import com.unciv.ui.screens.worldscreen.unit.actions.UnitActions
++import com.unciv.ui.screens.worldscreen.unit.actions.UnitActionsPillage
++import com.unciv.ui.screens.worldscreen.unit.actions.UnitActionsUpgrade
++
++/** RL: un'azione possibile di un'unità. [tile]: dove si trova dopo averla fatta, o il bersaglio di un attacco. */
++class RlUnitOption(val name: String, val tile: Tile, val numbers: List<Number>, val run: () -> Unit)
++
++/**
++ * RL: decisioni delle unità.
++ *
++ * Con l'agente: [play] elenca le azioni legali, applica la scelta e ripete. Per registrare l'automazione: tra [startWatching] e
++ * [stopWatching] ogni sua azione elementare passa da [acts] prima di essere eseguita, e diventa la risposta corretta
++ * all'elenco calcolato in quel momento.
++ */
++object RlUnits {
++    const val SKIP = "Skip"
++    const val MOVE = "Move"
++    const val ATTACK = "Attack"
++
++    /** Nessuna unità ha bisogno di più scelte in un turno; evita cicli se un'azione non ha effetto. */
++    private const val MAX_CHOICES = 8
++    private const val FAR = 30
++
++    private val specialActions = setOf(
++        UnitActionType.SetUp, UnitActionType.FoundCity, UnitActionType.Repair, UnitActionType.HurryResearch, UnitActionType.HurryPolicy,
++        UnitActionType.HurryWonder, UnitActionType.HurryBuilding, UnitActionType.ConductTradeMission, UnitActionType.FoundReligion,
++        UnitActionType.EnhanceReligion, UnitActionType.CreateImprovement, UnitActionType.SpreadReligion, UnitActionType.RemoveHeresy,
++        UnitActionType.TriggerUnique, UnitActionType.AddInCapital, UnitActionType.Transform)
++
++    // region agente
++    fun play(unit: MapUnit, decider: RlDecider) {
++        repeat(MAX_CHOICES) {
++            if (unit.isDestroyed || !unit.hasMovement()) return
++            val view = View(unit)
++            val options = options(unit, view)
++            val before = state(unit)
++            val chosen = options[decider.chooseUnitAction(unit, view.describe(unit), options, -1)]
++            chosen.run()
++            if (chosen.name == SKIP || state(unit) == before) return
++        }
++    }
++
++    private fun state(unit: MapUnit) = listOf(unit.isDestroyed, unit.getTile().position, unit.currentMovement, unit.action, unit.health,
++        unit.getTile().improvementInProgress)
++    // endregion
++
++    // region registrazione dell'automazione
++    private var watched: Civilization? = null
++    private var nested = 0
++
++    fun startWatching(civ: Civilization) { watched = civ; nested = 0 }
++    fun stopWatching() { watched = null }
++
++    /** L'automazione sta per far fare a [unit] l'azione [name] su [tile]. */
++    fun acts(unit: MapUnit, name: String, tile: Tile = unit.getTile()) {
++        if (watched == null || unit.civ != watched || nested > 0 || unit.isDestroyed || !unit.hasMovement()) return
++        val view = View(unit)
++        val options = options(unit, view)
++        val index = options.indexOfFirst { it.name == name && it.tile == tile }
++        if (index >= 0) unit.civ.rlDecider?.chooseUnitAction(unit, view.describe(unit), options, index)
++        else System.err.println("RL: azione dell'automazione assente dalle opzioni: $name di ${unit.name} da ${unit.getTile().position} a ${tile.position}")
++    }
++
++    /** Esegue [action], che [unit] compie come un tutt'uno: i movimenti al suo interno non sono scelte a sé. */
++    fun <T> asOne(unit: MapUnit, name: String, tile: Tile, action: () -> T): T {
++        if (watched == null) return action()
++        acts(unit, name, tile)
++        nested++
++        try { return action() } finally { nested-- }
++    }
++    // endregion
++
++    // region opzioni
++    fun nameOf(unit: MapUnit, action: UnitAction): String =
++        if (action.type != UnitActionType.CreateImprovement) action.type.name
++        else action.title.substringAfter('[').substringBefore(']').takeIf { it in unit.civ.gameInfo.ruleset.tileImprovements } ?: action.type.name
++
++    private fun options(unit: MapUnit, view: View): List<RlUnitOption> {
++        val here = unit.getTile()
++        val result = arrayListOf(RlUnitOption(SKIP, here, view.tile(unit, here, 0f)) { unit.fortifyIfCan() })
++        val reachable = unit.movement.getReachableTilesInCurrentTurn().filter { it != here }.toList()
++        val distances = if (unit.baseUnit.movesLikeAirUnits) null else unit.movement.getDistanceToTiles()
++        for (tile in reachable) {
++            val swap = !unit.movement.canMoveTo(tile)
++            if (swap && !unit.movement.canUnitSwapTo(tile)) continue
++            val cost = distances?.get(tile)?.totalMovement ?: unit.currentMovement
++            result += RlUnitOption(MOVE, tile, view.tile(unit, tile, cost)) {
++                if (swap) unit.movement.swapMoveToTile(tile) else unit.movement.moveToTile(tile)
++            }
++        }
++        if (unit.isMilitary() && unit.canAttack()) for ((target, choices) in TargetHelper.getAttackableEnemies(unit, unit.movement.getDistanceToTiles()).groupBy { it.tileToAttack }) {
++            val best = choices.maxWith(compareBy({ it.tileToAttackFrom.getDefensiveBonus(unit = unit) }, { it.movementLeftAfterMovingToAttackTile }))
++            result += RlUnitOption(ATTACK, target, view.tile(unit, target, unit.currentMovement - best.movementLeftAfterMovingToAttackTile) + attackNumbers(unit, best)) {
++                Battle.moveAndAttack(MapUnitCombatant(unit), best)
++            }
++        }
++        val standing by lazy { view.tile(unit, here, 0f) }
++        if (unit.cache.hasUniqueToBuildImprovements && !here.isCityCenter()) for (improvement in unit.civ.gameInfo.ruleset.tileImprovements.values) {
++            if (improvement.turnsToBuild < 0 || improvement.name == here.improvementInProgress || improvement.name == here.improvement) continue
++            if (!unit.canBuildImprovement(improvement, here) || !here.improvementFunctions.canBuildImprovement(improvement, unit.cache.state)) continue
++            val gain = here.stats.getStatDiffForImprovement(improvement, unit.civ, here.getCity())
++            result += RlUnitOption(improvement.name, here, standing + listOf(improvement.getTurnsToBuild(unit.civ, unit)) + Stat.entries.map { gain[it] }) {
++                here.startWorkingOnImprovement(improvement, unit.civ, unit)
++            }
++        }
++        // Un tipo alla volta: l'elenco completo comprende i pulsanti dell'interfaccia, che senza schermo fallisce.
++        for (action in specialActions.asSequence().flatMap { UnitActions.getUnitActions(unit, it) }) {
++            val run = action.action ?: continue
++            val name = nameOf(unit, action)
++            if (result.none { it.name == name }) result += RlUnitOption(name, here, standing, run)
++        }
++        if (UnitActionsPillage.canPillage(unit, here)) UnitActionsPillage.getPillageAction(unit, here)?.action?.let {
++            result += RlUnitOption(UnitActionType.Pillage.name, here, standing, it)
++        }
++        if (unit.hasMovement()) result += RlUnitOption(UnitActionType.DisbandUnit.name, here, standing) { unit.disband() }
++        return result
++    }
++
++
++
++    /** Danno previsto inflitto e subito, vita del bersaglio e nostra, città, civile, movimento residuo, bersaglio sconfitto. */
++    private fun attackNumbers(unit: MapUnit, target: AttackableTile): List<Number> {
++        val attacker = MapUnitCombatant(unit)
++        val defender = target.combatant ?: return emptyList()
++        val civilian = defender is MapUnitCombatant && defender.unit.isCivilian()
++        val dealt = if (civilian) 100 else BattleDamage.calculateDamageToDefender(attacker, defender, target.tileToAttackFrom, 0.5f)
++        val taken = if (civilian) 0 else BattleDamage.calculateDamageToAttacker(attacker, defender, target.tileToAttackFrom, 0.5f)
++        return listOf(dealt, taken, defender.getHealth(), unit.health, if (defender is CityCombatant) 1 else 0, if (civilian) 1 else 0,
++            target.movementLeftAfterMovingToAttackTile, if (dealt >= defender.getHealth()) 1 else 0)
++    }
++    // endregion
++
++    /** Ciò che la civiltà sa del mondo, raccolto una volta per decisione, con cui descrivere le caselle. */
++    private class View(unit: MapUnit) {
++        private val civ = unit.civ
++        private val near = unit.getTile().getTilesInDistance(8).toList()
++        private val enemies = near.filter { tile -> tile.isVisible(civ) && tile.militaryUnit?.let { it.civ.isAtWarWith(civ) } == true }
++        private val friends = near.filter { it.militaryUnit?.civ == civ && it.militaryUnit != unit }
++        private val ourCities = civ.cities.map { it.getCenterTile() }
++        private val hostileCities = civ.getKnownCivs().filter { it.isAtWarWith(civ) }.flatMap { it.cities }
++            .map { it.getCenterTile() }.filter { it.isExplored(civ) }.toList()
++        private val charges = civ.units.getCivUnits().filter { it.isCivilian() && it != unit && (it.isGreatPerson() || it.hasUnique(UniqueType.FoundCity)) }
++            .map { it.getTile() }.toList()
++        private val frontier = frontier(civ)
++        private val ranks = if (unit.isCivilian() && unit.hasUnique(UniqueType.FoundCity)) CityLocationTileRanker.getBestTilesToFoundCity(unit, null, 0f) else null
++        private val work = if (!unit.cache.hasUniqueToBuildImprovements) emptyList() else ourCities.flatMap { it.getTilesInDistance(3) }.distinct().filter { needsWork(it, unit) }
++        /** Meta di lungo periodo secondo il mestiere dell'unità: dove fondare, dove lavorare, chi scortare o attaccare. */
++        private val goals = when {
++            ranks != null -> listOfNotNull(ranks.bestTile)
++            unit.cache.hasUniqueToBuildImprovements -> work
++            unit.isMilitary() -> hostileCities
++            else -> ourCities
++        }
++
++        private fun needsWork(tile: Tile, unit: MapUnit) = tile.getOwner() == civ && !tile.isCityCenter() && tile.isLand
++            && (tile.improvement == null || tile.isPillaged())
++            && (tile.civilianUnit == null || tile.civilianUnit == unit || !tile.civilianUnit!!.cache.hasUniqueToBuildImprovements)
++
++        private fun nearest(from: Tile, tiles: List<Tile>, limit: Int) = (tiles.minOfOrNull { it.aerialDistanceTo(from) } ?: limit).coerceAtMost(limit)
++
++        /** 20 numeri per casella; stesso ordine in `UnitEncoder` (Python). */
++        fun tile(unit: MapUnit, tile: Tile, cost: Float): List<Number> {
++            val owner = tile.getOwner()
++            val explored = tile.isExplored(civ)
++            return listOf(cost, tile.aerialDistanceTo(unit.getTile()), if (explored) tile.getDefensiveBonus(unit = unit) else 0,
++                if (owner == civ) 1 else 0, if (owner != null && owner != civ) 1 else 0, if (explored && tile.isCityCenter()) 1 else 0,
++                nearest(tile, enemies, 10), enemies.count { it.aerialDistanceTo(tile) <= 2 }, friends.count { it.aerialDistanceTo(tile) <= 2 },
++                nearest(tile, hostileCities, FAR), nearest(tile, ourCities, FAR), tile.getTilesInDistance(2).count { !it.isExplored(civ) },
++                if (explored && tile.tileImprovement?.isAncientRuinsEquivalent() == true) 1 else 0, nearest(tile, charges, 10),
++                ranks?.tileRankMap?.get(tile) ?: 0, nearest(tile, goals, FAR), if (tile in work) 1 else 0,
++                if (explored) unit.getDamageFromTerrain(tile) else 0, if (tile.isWater) 1 else 0, nearest(tile, frontier, FAR))
++        }
++
++        /** 20 numeri sull'unità, seguiti dalla casella in cui si trova; stesso ordine in `UnitEncoder` (Python). */
++        fun describe(unit: MapUnit): List<Number> {
++            fun flag(value: Boolean) = if (value) 1 else 0
++            val base = unit.baseUnit
++            return listOf<Number>(unit.health, unit.currentMovement, unit.getMaxMovement(), base.strength, base.rangedStrength, unit.getRange(),
++                flag(unit.isCivilian()), flag(base.isMelee()), flag(base.isRanged()), flag(base.movesLikeAirUnits), flag(base.isWaterUnit),
++                flag(unit.isEmbarked()), flag(unit.isFortified()), flag(unit.isSetUpForSiege()), unit.promotions.numberOfPromotions,
++                flag(ranks != null), flag(unit.cache.hasUniqueToBuildImprovements), flag(unit.isGreatPerson()), flag(base.isProbablySiegeUnit()),
++                flag(unit.getTile().improvementInProgress != null)) + tile(unit, unit.getTile(), 0f)
++        }
++    }
++
++    private var frontierKey: Any? = null
++    private var frontierTiles = emptyList<Tile>()
++
++    /** Caselle esplorate e percorribili accanto a una mai vista; ricalcolate una volta per turno. */
++    private fun frontier(civ: Civilization): List<Tile> {
++        val key = Triple(civ.gameInfo, civ, civ.gameInfo.turns)
++        if (frontierKey != key) {
++            frontierTiles = civ.gameInfo.tileMap.values.filter { tile ->
++                tile.isExplored(civ) && !tile.isImpassible() && tile.neighbors.any { !it.isExplored(civ) } }
++            frontierKey = key
++        }
++        return frontierTiles
++    }
++
++    // region decisioni collegate
++    fun promote(unit: MapUnit, decider: RlDecider, teacher: String): String {
++        val names = unit.promotions.getAvailablePromotions().map { it.name }.toList()
++        val options = names.map { RlOption(it, null, listOf(unit.health, unit.baseUnit.strength, unit.baseUnit.rangedStrength, unit.promotions.numberOfPromotions)) }
++        return names[decider.chooseOption("promote", unit.civ, null, options, names.indexOf(teacher).coerceAtLeast(0))]
++    }
++
++    /** Un potenziamento alla volta, finché l'agente sceglie di fermarsi. [teacher]: il motore potenzierebbe questa unità? */
++    fun upgrade(civ: Civilization, decider: RlDecider, teacher: (MapUnit) -> String?) {
++        for (unit in civ.units.getCivUnits().toList()) {
++            val actions = UnitActionsUpgrade.getUpgradeActions(unit).filterIsInstance<UpgradeUnitAction>().filter { it.action != null }.toList()
++            if (actions.isEmpty()) continue
++            val options = listOf(RlOption("Nothing")) + actions.map {
++                RlOption(it.unitToUpgradeTo.name, null, listOf(it.goldCostOfUpgrade, civ.gold, unit.baseUnit.strength, it.unitToUpgradeTo.strength,
++                    unit.baseUnit.rangedStrength, it.unitToUpgradeTo.rangedStrength, unit.health, unit.promotions.numberOfPromotions))
++            }
++            val index = decider.chooseOption("upgrade", civ, null, options, actions.indexOfFirst { it.unitToUpgradeTo.name == teacher(unit) } + 1)
++            if (index > 0) actions[index - 1].action!!.invoke()
++        }
++    }
++
++    fun bombard(city: City, decider: RlDecider) {
++        if (!city.canBombard()) return
++        val attacker = CityCombatant(city)
++        val targets = TargetHelper.getBombardableTiles(city).mapNotNull { Battle.getMapCombatantOfTile(it) }.toList()
++        if (targets.isEmpty()) return
++        val damage = targets.map { BattleDamage.calculateDamageToDefender(attacker, it) }
++        val options = listOf(RlOption("Nothing")) + targets.mapIndexed { i, target ->
++            RlOption("Attack", null, listOf(damage[i], target.getHealth(), if (target is MapUnitCombatant && target.unit.isCivilian()) 1 else 0,
++                if (damage[i] >= target.getHealth()) 1 else 0, target.getTile().aerialDistanceTo(city.getCenterTile()), if (target.isRanged()) 1 else 0))
++        }
++        val military = targets.indices.filter { (targets[it] as? MapUnitCombatant)?.unit?.isCivilian() != true }
++        val index = decider.chooseOption("bombard", city.civ, city, options, (military.maxByOrNull { damage[it] } ?: -1) + 1)
++        if (index > 0) Battle.attack(attacker, targets[index - 1])
++    }
++    // endregion
 +}
 diff --git a/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt b/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
 index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..4e5a609f0d713441caed904daa07f6566aa39f4f 100644
@@ -331,18 +595,19 @@ index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..4e5a609f0d713441caed904daa07f656
          buildingStats.food *= 3
  
 diff --git a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
-index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e2f8bb3018db09ebc04e2384680f32be5737c07e 100644
+index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..6a0408a8d57703063516fab4c9e5a528eb3cfc83 100644
 --- a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
-@@ -2,6 +2,7 @@ package com.unciv.logic.automation.civilization
+@@ -2,6 +2,8 @@ package com.unciv.logic.automation.civilization
  
  import com.unciv.UncivGame
  import com.unciv.logic.automation.Automation
 +import com.unciv.logic.automation.RlCities
++import com.unciv.logic.automation.RlUnits
  import com.unciv.logic.automation.ThreatLevel
  import com.unciv.logic.automation.Timers.Companion.timeThis
  import com.unciv.logic.automation.unit.CivilianUnitAutomation
-@@ -258,7 +259,8 @@ object NextTurnAutomation {
+@@ -258,7 +260,8 @@ object NextTurnAutomation {
                  it.any { it.getWeightForAiDecision(stateForConditionals) > 0 }
              } ?: costs.last()
              val chosenTech = mostExpensiveTechs.randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
@@ -352,7 +617,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e2f8bb3018db09ebc04e2384680f32be
          }
          if (civInfo.tech.techsToResearch.isEmpty()) {
              val costs = getGroupedResearchableTechs()
-@@ -277,7 +279,8 @@ object NextTurnAutomation {
+@@ -277,7 +280,8 @@ object NextTurnAutomation {
                      (cheapestTechs + techsAdvanced).randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
                  }
  
@@ -362,7 +627,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e2f8bb3018db09ebc04e2384680f32be
          }
      }
  
-@@ -341,7 +344,11 @@ object NextTurnAutomation {
+@@ -341,7 +345,11 @@ object NextTurnAutomation {
                  else targetBranch.policies.filter { civInfo.policies.isAdoptable(it) }
                      .randomWeighted { it.getWeightForAiDecision(civInfo.state) }
  
@@ -375,7 +640,41 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e2f8bb3018db09ebc04e2384680f32be
          }
      }
  
-@@ -564,16 +571,22 @@ object NextTurnAutomation {
+@@ -439,9 +447,21 @@ object NextTurnAutomation {
+                     else availablePromotions.toList()
+                         .randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
+ 
+-                unit.promotions.addPromotion(chosenPromotion.name)
++                val decider = civInfo.rlDecider?.takeIf { it.handles("promote") }
++                unit.promotions.addPromotion(if (decider == null) chosenPromotion.name else RlUnits.promote(unit, decider, chosenPromotion.name))
+             }
+         }
++        val decider = civInfo.rlDecider
++        if (decider != null && decider.handles("unit")) {
++            for (unit in sortedUnits) RlUnits.play(unit, decider)
++            return
++        }
++        if (decider == null || !decider.handles("+unit")) return moveUnits(civInfo, sortedUnits, citiesRequiringManualPlacement)
++        RlUnits.startWatching(civInfo)
++        try { moveUnits(civInfo, sortedUnits, citiesRequiringManualPlacement) } finally { RlUnits.stopWatching() }
++    }
++
++    private fun moveUnits(civInfo: Civilization, sortedUnits: Sequence<MapUnit>, citiesRequiringManualPlacement: List<City>) {
+         for (unit in sortedUnits) {
+             // settlers need to move before automateSettlerEscorting(),
+             // move spaceship parts before that to make sure we're not blocking them
+@@ -553,7 +573,9 @@ object NextTurnAutomation {
+     }
+ 
+     fun automateCityBombardment(civInfo: Civilization) {
+-        for (city in civInfo.cities) UnitAutomation.tryBombardEnemy(city)
++        val decider = civInfo.rlDecider?.takeIf { it.handles("bombard") }
++        for (city in civInfo.cities)
++            if (decider != null) RlUnits.bombard(city, decider) else UnitAutomation.tryBombardEnemy(city)
+     }
+ 
+     fun automateCities(civInfo: Civilization) {
+@@ -564,16 +586,22 @@ object NextTurnAutomation {
                      .sumOf { it.getStatForRanking(RankingType.Force) }
          val civHasSignificantlyWeakerMilitaryThanEnemies =
                  ownMilitaryStrength < sumOfEnemiesMilitaryStrength * 0.66f
@@ -401,7 +700,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e2f8bb3018db09ebc04e2384680f32be
                  if (city.cityConstructions.constructionQueue.isNotEmpty())
                      continue // found a unit to build so move on
              }
-@@ -583,34 +596,46 @@ object NextTurnAutomation {
+@@ -583,34 +611,46 @@ object NextTurnAutomation {
      }
  
      private fun trainSettler(civInfo: Civilization) {
@@ -554,7 +853,7 @@ index 470bd52ec8315f8b9cb8c1753418e7f06587181a..45759be87aeafa8e842b0fcd3ef24b06
  
      // endregion
 diff --git a/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt b/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt
-index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..4641c5f516e7df20d671ca4229450d767ecc3c7f 100644
+index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..bc27c383b266c1a637ba06cf911c28e1dc1396b8 100644
 --- a/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt
 @@ -1,5 +1,7 @@
@@ -565,7 +864,16 @@ index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..4641c5f516e7df20d671ca4229450d76
  import com.unciv.logic.automation.unit.UnitAutomation
  import com.unciv.logic.city.City
  import com.unciv.logic.civilization.Civilization
-@@ -24,6 +26,10 @@ object UseGoldAutomation {
+@@ -18,12 +20,18 @@ object UseGoldAutomation {
+ 
+     /** allow AI to spend money to purchase city-state friendship, buildings & unit */
+     fun useGold(civ: Civilization) {
+-        for (unit in civ.units.getCivUnits())
++        val upgrades = civ.rlDecider?.takeIf { it.handles("upgrade") }
++        if (upgrades != null) com.unciv.logic.automation.RlUnits.upgrade(civ, upgrades) { UnitAutomation.rlUpgrade(it) }
++        else for (unit in civ.units.getCivUnits())
+             UnitAutomation.tryUpgradeUnit(unit)
+ 
          if (civ.isMajorCiv())
              useGoldForCityStates(civ)
  
@@ -576,7 +884,7 @@ index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..4641c5f516e7df20d671ca4229450d76
          for (city in civ.cities.sortedByDescending { it.cityStats.currentCityStats.production }) {
              // Low production cities are disallowed from building military and world wonders, and have low priority for xp buildings
              val construction = city.cityConstructions.getCurrentConstruction()
-@@ -37,6 +43,25 @@ object UseGoldAutomation {
+@@ -37,6 +45,25 @@ object UseGoldAutomation {
          maybeBuyCityTiles(civ)
      }
  
@@ -602,11 +910,158 @@ index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..4641c5f516e7df20d671ca4229450d76
  
      private fun useGoldForCityStates(civ: Civilization) {
          // RARE EDGE CASE: If you ally with a city-state, you may reveal more map that includes ANOTHER civ!
+diff --git a/core/src/com/unciv/logic/automation/unit/CivilianUnitAutomation.kt b/core/src/com/unciv/logic/automation/unit/CivilianUnitAutomation.kt
+index baf442ccf5ed3dd39622a724e6aeaba73a545294..c6284464250909c785b94adcbffd03c7389997dd 100644
+--- a/core/src/com/unciv/logic/automation/unit/CivilianUnitAutomation.kt
++++ b/core/src/com/unciv/logic/automation/unit/CivilianUnitAutomation.kt
+@@ -67,6 +67,7 @@ object CivilianUnitAutomation {
+         
+         if (unit.hasUnique(UniqueType.MayFoundReligion) && unit.civ.isCityState){
+             // We have literally nothing to do with this unit, at least stop costing money
++            com.unciv.logic.automation.RlUnits.acts(unit, "DisbandUnit")
+             unit.disband()
+             return 
+         }
+@@ -167,6 +168,7 @@ object CivilianUnitAutomation {
+             .filter { it.action != null && it.associatedUnique?.type in listOf(UniqueType.OneTimeEnterGoldenAge,
+                 UniqueType.OneTimeEnterGoldenAgeTurns) }.firstOrNull()
+         if (goldenAgeAction != null) {
++            com.unciv.logic.automation.RlUnits.acts(unit, goldenAgeAction.type.name)
+             goldenAgeAction.action?.invoke()
+             return
+         }
+diff --git a/core/src/com/unciv/logic/automation/unit/ReligiousUnitAutomation.kt b/core/src/com/unciv/logic/automation/unit/ReligiousUnitAutomation.kt
+index 6eebf17570044d55f26812c67696a7392481468a..7b8c1a6a24acecd094caaa2b5e698300b0044ea1 100644
+--- a/core/src/com/unciv/logic/automation/unit/ReligiousUnitAutomation.kt
++++ b/core/src/com/unciv/logic/automation/unit/ReligiousUnitAutomation.kt
+@@ -16,7 +16,7 @@ object ReligiousUnitAutomation {
+ 
+     fun automateMissionary(unit: MapUnit) {
+         if (unit.religion != unit.civ.religionManager.religion?.name || unit.religion == null)
+-            return unit.disband()
++            return com.unciv.logic.automation.RlUnits.asOne(unit, "DisbandUnit", unit.getTile()) { unit.disband() }
+ 
+         val ourCitiesWithoutReligion = unit.civ.cities.filter {
+             it.religion.getMajorityReligion() != unit.civ.religionManager.religion
+@@ -75,7 +75,7 @@ object ReligiousUnitAutomation {
+         val civReligion = unit.civ.religionManager.religion
+ 
+         if (unit.religion != civReligion?.name || unit.religion == null)
+-            return unit.disband() // No need to keep a unit we can't use, as it only blocks religion spreads of religions other that its own
++            return com.unciv.logic.automation.RlUnits.asOne(unit, "DisbandUnit", unit.getTile()) { unit.disband() } // No need to keep a unit we can't use, as it only blocks religion spreads of religions other that its own
+ 
+         val holyCity = unit.civ.religionManager.getHolyCity()
+         val cityToConvert = determineBestInquisitorCityToConvert(unit) // Also returns null if the inquisitor can't convert cities
+diff --git a/core/src/com/unciv/logic/automation/unit/SpecificUnitAutomation.kt b/core/src/com/unciv/logic/automation/unit/SpecificUnitAutomation.kt
+index 622321ca19fd7aab3a3326fa8b6d4dae7f43ba68..e66d1405b32392af7960746be7bfb870481148f1 100644
+--- a/core/src/com/unciv/logic/automation/unit/SpecificUnitAutomation.kt
++++ b/core/src/com/unciv/logic/automation/unit/SpecificUnitAutomation.kt
+@@ -60,7 +60,10 @@ object SpecificUnitAutomation {
+         if (tileToSteal != null) {
+             unit.movement.headTowards(tileToSteal)
+             if (unit.hasMovement() && unit.currentTile == tileToSteal)
+-                UnitActionsFromUniques.getImprovementConstructionActionsFromGeneralUnique(unit, unit.currentTile).firstOrNull()?.action?.invoke()
++                UnitActionsFromUniques.getImprovementConstructionActionsFromGeneralUnique(unit, unit.currentTile).firstOrNull()?.let {
++                    com.unciv.logic.automation.RlUnits.acts(unit, com.unciv.logic.automation.RlUnits.nameOf(unit, it))
++                    it.action?.invoke()
++                }
+             return true
+         }
+ 
+@@ -98,7 +101,7 @@ object SpecificUnitAutomation {
+                 else -1f
+             }
+             if (bestSettlerInRange == unit && foundCityAction?.action != null) {
+-                foundCityAction.action.invoke()
++                com.unciv.logic.automation.RlUnits.asOne(unit, "FoundCity", unit.getTile()) { foundCityAction.action.invoke() }
+                 return
+             }
+             // Since this settler is not in the best location, lets assume the best settler will found their city where they are
+@@ -165,12 +168,12 @@ object SpecificUnitAutomation {
+         }
+ 
+         val shouldSettle = (unit.getTile() == bestCityLocation && unit.hasMovement())
+-        if (shouldSettle) return foundCityAction.action.invoke()
++        if (shouldSettle) return com.unciv.logic.automation.RlUnits.asOne(unit, "FoundCity", unit.getTile()) { foundCityAction.action.invoke() }
+         //Settle if we're already on the best tile, before looking if we should retreat from barbarians
+         if (tryRunAwayIfNeccessary(unit)) return 
+         unit.movement.headTowards(bestCityLocation)
+         val shouldSettleNow = (unit.getTile() == bestCityLocation && unit.hasMovement())
+-        if (shouldSettleNow) foundCityAction.action.invoke() 
++        if (shouldSettleNow) com.unciv.logic.automation.RlUnits.asOne(unit, "FoundCity", unit.getTile()) { foundCityAction.action.invoke() } 
+     }
+ 
+     /** @return whether there was any progress in placing the improvement. A return value of `false`
+diff --git a/core/src/com/unciv/logic/automation/unit/UnitAutomation.kt b/core/src/com/unciv/logic/automation/unit/UnitAutomation.kt
+index 193c8fe349e250a737928846b882adba809ad2f5..b89667824be02029c5c3d0a6278e0906696cbae8 100644
+--- a/core/src/com/unciv/logic/automation/unit/UnitAutomation.kt
++++ b/core/src/com/unciv/logic/automation/unit/UnitAutomation.kt
+@@ -31,7 +31,12 @@ object UnitAutomation {
+     private const val CLOSE_ENEMY_TILES_AWAY_LIMIT = 5
+     private const val CLOSE_ENEMY_TURNS_AWAY_LIMIT = 3f
+ 
+-    fun automateUnitMoves(unit: MapUnit) = timeThis("automateUnitMoves") {
++    fun automateUnitMoves(unit: MapUnit) {
++        decideUnitMoves(unit)
++        com.unciv.logic.automation.RlUnits.acts(unit, com.unciv.logic.automation.RlUnits.SKIP)
++    }
++
++    private fun decideUnitMoves(unit: MapUnit) = timeThis("automateUnitMoves") {
+         check(!unit.civ.isBarbarian) { "Barbarians is not allowed here." }
+ 
+         // Might die next turn - move!
+@@ -220,6 +225,13 @@ object UnitAutomation {
+         if (reachableTiles.any()) unit.movement.moveToTile(reachableTiles.toList().random(rng))
+     }
+ 
++    /** RL: in cosa [tryUpgradeUnit] potenzierebbe [unit], null = la lascerebbe così. */
++    internal fun rlUpgrade(unit: MapUnit): String? {
++        val target = getUnitsToUpgradeTo(unit).minByOrNull { it.cost } ?: return null
++        val needsNewResource = target.getResourceRequirementsPerTurn(unit.cache.state).keys.any { !unit.requiresResource(it) }
++        return target.name.takeIf { !needsNewResource || Automation.allowSpendingResource(unit.civ, target) }
++    }
++
+     internal fun tryUpgradeUnit(unit: MapUnit): Boolean {
+         if (unit.civ.isHuman() && !UncivGame.Current.settings.automatedUnitsCanUpgrade
+             && UncivGame.Current.worldScreen?.autoPlay?.isAutoPlayingAndFullAutoPlayAI() == false) return false
+@@ -466,6 +478,7 @@ object UnitAutomation {
+ 
+         // We CANNOT use invokeUnitAction, since the default unit action contains a popup, which - when automated -
+         //  runs a UI action on a side thread leading to crash!
++        com.unciv.logic.automation.RlUnits.acts(unit, "Pillage")
+         UnitActionsPillage.getPillageAction(unit, unit.currentTile)?.action?.invoke()
+         return true
+     }
+diff --git a/core/src/com/unciv/logic/automation/unit/WorkerAutomation.kt b/core/src/com/unciv/logic/automation/unit/WorkerAutomation.kt
+index 1e5e973593b1459f843008ff747cd3ca9ed9288e..ef40f1f249c5cc5eb67349b57992f6de75bef3fa 100644
+--- a/core/src/com/unciv/logic/automation/unit/WorkerAutomation.kt
++++ b/core/src/com/unciv/logic/automation/unit/WorkerAutomation.kt
+@@ -138,6 +138,7 @@ class WorkerAutomation(
+         val tileRanking = tileRankings[currentTile]!!
+         if (tileRanking.repairImprovment == true) {
+             debug("WorkerAutomation: $unit -> repairs $currentTile")
++            com.unciv.logic.automation.RlUnits.acts(unit, "Repair")
+             UnitActionsFromUniques.getRepairAction(unit)?.action?.invoke()
+             return
+         }
 diff --git a/core/src/com/unciv/logic/battle/Battle.kt b/core/src/com/unciv/logic/battle/Battle.kt
-index af43e78b9036624bae2de27c582e33550da8894b..7b62865c70ab18e6a948967309898400692e9061 100644
+index af43e78b9036624bae2de27c582e33550da8894b..14b6f05045c8e55c29a80b1db95238676f4f5370 100644
 --- a/core/src/com/unciv/logic/battle/Battle.kt
 +++ b/core/src/com/unciv/logic/battle/Battle.kt
-@@ -691,6 +691,11 @@ object Battle {
+@@ -37,6 +37,12 @@ object Battle {
+      * Currently not used by UI, only by automation via [BattleHelper.tryAttackNearbyEnemy][com.unciv.logic.automation.unit.BattleHelper.tryAttackNearbyEnemy]
+      */
+     fun moveAndAttack(attacker: ICombatant, attackableTile: AttackableTile) {
++        if (attacker is MapUnitCombatant)
++            return com.unciv.logic.automation.RlUnits.asOne(attacker.unit, com.unciv.logic.automation.RlUnits.ATTACK, attackableTile.tileToAttack) { moveThenAttack(attacker, attackableTile) }
++        moveThenAttack(attacker, attackableTile)
++    }
++
++    private fun moveThenAttack(attacker: ICombatant, attackableTile: AttackableTile) {
+         if (!movePreparingAttack(attacker, attackableTile, true)) return
+         attackOrNuke(attacker, attackableTile)
+     }
+@@ -691,6 +697,11 @@ object Battle {
      /** Handle decision-making after city conquest, namely whether the AI should liberate, puppet,
       * or raze a city */
      private fun automateCityConquer(civInfo: Civilization, city: City) {
@@ -644,6 +1099,38 @@ index 3b013ba9094f370bf18c7c7980a8b7617b57cd2a..52207399a845b9eabb65b66f2d4d7ddf
          return if (isAIOrAutoPlaying()) gameInfo.ruleset.personalities[nation.personality] ?: Personality.neutralPersonality
          else Personality.neutralPersonality
      }
+diff --git a/core/src/com/unciv/logic/map/mapunit/movement/UnitMovement.kt b/core/src/com/unciv/logic/map/mapunit/movement/UnitMovement.kt
+index e40d273a7e34cb934bbd1d68ce06e924baa31213..174905dc4d3021b61652ed18c3860dc97fd976a2 100644
+--- a/core/src/com/unciv/logic/map/mapunit/movement/UnitMovement.kt
++++ b/core/src/com/unciv/logic/map/mapunit/movement/UnitMovement.kt
+@@ -468,6 +468,7 @@ class UnitMovement(val unit: MapUnit) {
+ 
+     fun moveToTile(destination: Tile, considerZoneOfControl: Boolean = true): Unit = timeThis<Unit>("moveToTile") {
+         if (destination == unit.getTile() || unit.isDestroyed) return // already here (or dead)!
++        com.unciv.logic.automation.RlUnits.acts(unit, com.unciv.logic.automation.RlUnits.MOVE, destination)
+         // Reset closestEnemy chache
+         val escortUnit = if (unit.isEscorting()) unit.getOtherEscortUnit()!! else null
+ 
+@@ -616,6 +617,7 @@ class UnitMovement(val unit: MapUnit) {
+             else
+                 destination.militaryUnit
+             )?: return // The precondition guarantees that there is an eligible same-type unit at the destination
++        com.unciv.logic.automation.RlUnits.acts(unit, com.unciv.logic.automation.RlUnits.MOVE, destination)
+         otherUnit.stopEscorting()
+         val ourOldPosition = unit.getTile()
+         val theirOldPosition = otherUnit.getTile()
+diff --git a/core/src/com/unciv/logic/map/tile/Tile.kt b/core/src/com/unciv/logic/map/tile/Tile.kt
+index 97ead905a5c15f467f06c7c54241b2013f151423..96fb0edd12042263daf0aae18a0f759bb1af46e1 100644
+--- a/core/src/com/unciv/logic/map/tile/Tile.kt
++++ b/core/src/com/unciv/logic/map/tile/Tile.kt
+@@ -1062,6 +1062,7 @@ class Tile : IsPartOfGameInfoSerialization {
+     }
+ 
+     fun startWorkingOnImprovement(improvement: TileImprovement, civInfo: Civilization, unit: MapUnit) {
++        com.unciv.logic.automation.RlUnits.acts(unit, improvement.name, this)
+         improvementQueue.clear()
+         queueImprovement(improvement, civInfo, unit)
+     }
 diff --git a/core/src/com/unciv/models/ruleset/nation/Personality.kt b/core/src/com/unciv/models/ruleset/nation/Personality.kt
 index 10a1dd2fd8351393d99145b4ded0105876cd5e2c..7dbf30a93767913af5b50b807f003f4a9bb339d7 100644
 --- a/core/src/com/unciv/models/ruleset/nation/Personality.kt
@@ -658,8 +1145,23 @@ index 10a1dd2fd8351393d99145b4ded0105876cd5e2c..7dbf30a93767913af5b50b807f003f4a
      /**
       * Scales the value to a more meaningful range, where 10 is 2, and 5 is 1, and 0 is 0
       */
+diff --git a/core/src/com/unciv/ui/screens/worldscreen/unit/actions/UnitActions.kt b/core/src/com/unciv/ui/screens/worldscreen/unit/actions/UnitActions.kt
+index b180f28657b46b968ee16639302193411444ea9e..102efabb0119c670de411f287dff3a2ec22b7c3f 100644
+--- a/core/src/com/unciv/ui/screens/worldscreen/unit/actions/UnitActions.kt
++++ b/core/src/com/unciv/ui/screens/worldscreen/unit/actions/UnitActions.kt
+@@ -41,8 +41,8 @@ object UnitActions {
+         val internalAction =
+             getUnitActions(unit, unitActionType)
+             .firstOrNull { it.action != null }   // If there's more than one, take the first enabled one.
+-            ?.action ?: return false
+-        internalAction.invoke()
++            ?: return false
++        com.unciv.logic.automation.RlUnits.asOne(unit, com.unciv.logic.automation.RlUnits.nameOf(unit, internalAction), unit.getTile()) { internalAction.action!!.invoke() }
+         return true
+     }
+ 
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index f699e930957e043e7c8f60d2d7a37400d4e88d15..5d0a8c2ea4db4097e492ce8c93cc2ca8d6886e89 100644
+index f699e930957e043e7c8f60d2d7a37400d4e88d15..685e3e5cac71538984c3575c4f73f084b9b2c2b5 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -670,7 +1172,7 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..5d0a8c2ea4db4097e492ce8c93cc2ca8
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -35,9 +36,423 @@ import kotlin.system.exitProcess
+@@ -35,9 +36,424 @@ import kotlin.system.exitProcess
  
  internal object DesktopLauncher {
  
@@ -795,6 +1297,7 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..5d0a8c2ea4db4097e492ce8c93cc2ca8
 +                                        else newDuel(parts[1], parts[2].toLong(), parts[3])
 +                                    RlSession(newGame, types, reader, parts.getOrNull(6)?.toInt() ?: 0).play(parts[4].toInt())
 +                                } catch (e: Throwable) {
++                                    e.printStackTrace()
 +                                    println("error " + "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' '))
 +                                }
 +                                System.out.flush()
@@ -1096,10 +1599,10 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..5d0a8c2ea4db4097e492ce8c93cc2ca8
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..acac3f0fb5cdcad47bf2dff26be70780a9feca9a
+index 0000000000000000000000000000000000000000..778085655f4475f309a958a012678fbc884922e2
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,303 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
@@ -1107,9 +1610,11 @@ index 0000000000000000000000000000000000000000..acac3f0fb5cdcad47bf2dff26be70780
 +import com.unciv.logic.automation.RlDecider
 +import com.unciv.logic.automation.RlOption
 +import com.unciv.logic.automation.RlPurchase
++import com.unciv.logic.automation.RlUnitOption
 +import com.unciv.logic.city.City
 +import com.unciv.logic.civilization.Civilization
 +import com.unciv.logic.civilization.PlayerType
++import com.unciv.logic.map.mapunit.MapUnit
 +import com.unciv.logic.civilization.managers.TurnManager
 +import com.unciv.models.ruleset.Building
 +import com.unciv.models.ruleset.IConstruction
@@ -1177,6 +1682,18 @@ index 0000000000000000000000000000000000000000..acac3f0fb5cdcad47bf2dff26be70780
 +                ",\"place\":${city?.let { describePlace(it) } ?: "null"},\"places\":${cities.map { describePlace(it) }}")
 +        }
 +
++    /** Con "+unit" tra i tipi le azioni dell'automazione vengono solo registrate (riga D), con "unit" le decide l'agente. */
++    override fun chooseUnitAction(unit: MapUnit, description: List<Number>, options: List<RlUnitOption>, teacher: Int): Int {
++        fun numbers(values: List<Number>) = values.joinToString(",") { rounded(it.toFloat()).let { v -> if (v == v.toInt().toFloat()) v.toInt().toString() else v.toString() } }
++        val text = { index: Int ->
++            describe("unit", unit.civ, options.map { "[${quote(it.name)},${numbers(it.numbers)}]" }, index,
++                ",\"unit\":${quote(unit.baseUnit.name)},\"unit_numbers\":[${numbers(description)}]", history = false)
++        }
++        if (!handles("+unit")) return askIndex("unit", teacher, text)
++        println("D " + text(teacher))
++        return teacher
++    }
++
 +    private fun <T : INamed> ask(type: String, options: List<T>, teacher: T, description: (Int) -> String): T {
 +        val teacherIndex = options.indexOfFirst { it.name == teacher.name }
 +        if (teacherIndex < 0) {
@@ -1241,7 +1758,7 @@ index 0000000000000000000000000000000000000000..acac3f0fb5cdcad47bf2dff26be70780
 +        if (reader.readLine() != "go") throw Aborted()
 +    }
 +
-+    private fun describe(type: String, civ: Civilization, options: List<String>, teacher: Int, extra: String): String {
++    private fun describe(type: String, civ: Civilization, options: List<String>, teacher: Int, extra: String, history: Boolean = true): String {
 +        val opponent = mainRival(civ)
 +        val known = civ.knows(opponent)
 +        val met = rivals(civ).filter { civ.knows(it) }
@@ -1256,7 +1773,7 @@ index 0000000000000000000000000000000000000000..acac3f0fb5cdcad47bf2dff26be70780
 +            "\"war\":${met.any { it.isAtWarWith(civ) }},\"known\":$known,\"nation\":${quote(civ.civName)},\"world\":$world," +
 +            "\"me\":${ranking(civ)},\"opp\":${if (known) ranking(opponent) else "null"}," +
 +            "\"income\":${perTurn.map { it.toInt() }},\"culture\":$culture," +
-+            "\"techs\":${civ.tech.techsResearched.map { quote(it) }},\"policies\":${civ.policies.getAdoptedPolicies().map { quote(it) }}," +
++            (if (history) "\"techs\":${civ.tech.techsResearched.map { quote(it) }},\"policies\":${civ.policies.getAdoptedPolicies().map { quote(it) }}," else "") +
 +            "\"options\":$options,\"teacher\":$teacher$extra}"
 +    }
 +
@@ -1384,7 +1901,8 @@ index 0000000000000000000000000000000000000000..acac3f0fb5cdcad47bf2dff26be70780
 +            val policies = ruleset.policies.values.map { p: Policy -> "[${quote(p.name)},${ruleset.eras[p.branch.era]!!.eraNumber}]" }
 +            fun names(items: Iterable<INamed>) = items.map { quote(it.name) }.toString()
 +            return "{\"techs\":$techs,\"policies\":$policies,\"buildings\":${names(ruleset.buildings.values)}," +
-+                "\"units\":${names(ruleset.units.values)},\"perpetual\":${names(PerpetualConstruction.perpetualConstructionsMap.values)}}"
++                "\"units\":${names(ruleset.units.values)},\"perpetual\":${names(PerpetualConstruction.perpetualConstructionsMap.values)}," +
++                "\"improvements\":${names(ruleset.tileImprovements.values)},\"promotions\":${names(ruleset.unitPromotions.values)}}"
 +        }
 +    }
 +}

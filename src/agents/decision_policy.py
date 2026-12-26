@@ -18,6 +18,9 @@ _PLACE_NUMBERS = 19    # descrizione della città in cui si compra (RlSession.de
 _RESERVES = 6          # riserve di oro e fede, unità possedute
 _RELIGION = 9          # stato della religione (RlSession.describeReligion), il primo numero è la fase
 _RELIGION_STATES = 6
+_TILE_NUMBERS = 20     # descrizione di una casella (RlUnits.View.tile)
+_UNIT_NUMBERS = 20     # descrizione dell'unità (RlUnits.View.describe), seguita dalla sua casella
+_ACTION_NUMBERS = 8    # numeri propri di attacchi e miglioramenti
 
 Encoded = tuple[np.ndarray, np.ndarray, np.ndarray]
 
@@ -41,6 +44,7 @@ class CivEncoder:
     domain = "civ"
     types = ("tech", "freetech", "policy")
     option_features = 2
+    recorded: tuple[str, ...] = ()  # tipi da chiedere al motore per registrare il maestro; vuoto = gli stessi di `types`
     _scalars = 6 + 2 * RANKING_SIZE + 6 + 3
 
     def __init__(self, vocabulary: dict) -> None:
@@ -193,7 +197,58 @@ class ManageEncoder(CivEncoder):
         return state, ids, np.concatenate([_squash(numbers), _squash(places), np.tile(kind, (len(options), 1))], axis=1)
 
 
-ENCODERS = {encoder.domain: encoder for encoder in (CivEncoder, CityEncoder, BuyEncoder, ManageEncoder)}
+class ArmyEncoder(ManageEncoder):
+    """Decisioni militari collegate alle unità: promozioni, potenziamenti, bombardamenti delle città."""
+
+    domain = "army"
+    types = ("promote", "upgrade", "bombard")
+    actions = ("Nothing", "Attack")
+    option_features = ManageEncoder._numbers + _PLACE_NUMBERS + len(types)
+
+    def __init__(self, vocabulary: dict) -> None:
+        super().__init__(vocabulary)
+        names = dict.fromkeys([*vocabulary["promotions"], *vocabulary["units"], *self.actions])
+        self.index = {name: i for i, name in enumerate(names)}
+
+
+class UnitEncoder(CivEncoder):
+    """Azioni di un'unità: fermarsi, muoversi, attaccare, costruire, azioni speciali."""
+
+    domain = "unit"
+    types = ("unit",)
+    recorded = ("+unit",)  # il maestro non sceglie da un elenco: il motore osserva le sue azioni
+    actions = ("Skip", "Move", "Attack", "Pillage", "DisbandUnit", "SetUp", "FoundCity", "Repair", "HurryResearch", "HurryPolicy",
+               "HurryWonder", "HurryBuilding", "ConductTradeMission", "FoundReligion", "EnhanceReligion", "CreateImprovement",
+               "SpreadReligion", "RemoveHeresy", "TriggerUnique", "AddInCapital", "Transform")
+    option_features = 2 * _TILE_NUMBERS + _ACTION_NUMBERS
+
+    def __init__(self, vocabulary: dict) -> None:
+        super().__init__(vocabulary)
+        self.units = {name: i for i, name in enumerate(vocabulary["units"])}
+        self.index = {name: i for i, name in enumerate(dict.fromkeys([*self.actions, *vocabulary["improvements"]]))}
+
+    @property
+    def state_size(self) -> int:
+        """Dimensione del vettore di stato."""
+        return self._scalars + len(self.units) + _UNIT_NUMBERS + _TILE_NUMBERS + self.setting_size
+
+    def encode(self, decision: dict) -> Encoded:
+        """Restituisce (stato, indici delle opzioni, caratteristiche delle opzioni)."""
+        numbers = decision["unit_numbers"]
+        state = np.concatenate([*self._civ_state(decision), _owned(self.units, [decision["unit"]]), _squash(numbers),
+                                *self._setting(decision)])
+        options = decision["options"]
+        ids = np.array([self.index[o[0]] for o in options], dtype=np.int64)
+        values = np.zeros((len(options), _TILE_NUMBERS + _ACTION_NUMBERS), dtype=np.float32)
+        for row, option in zip(values, options):
+            row[:len(option) - 1] = option[1:]
+        values = _squash(values)
+        # quanto ogni casella è meglio o peggio di quella attuale: è ciò che decide uno spostamento
+        change = values[:, :_TILE_NUMBERS] - _squash(numbers[_UNIT_NUMBERS:])
+        return state, ids, np.concatenate([values, change], axis=1)
+
+
+ENCODERS = {encoder.domain: encoder for encoder in (CivEncoder, CityEncoder, BuyEncoder, ManageEncoder, ArmyEncoder, UnitEncoder)}
 
 
 def collate(encoded: Sequence[Encoded]) -> tuple[torch.Tensor, ...]:
