@@ -145,6 +145,7 @@ decision:
     value_weight: 0.5             # peso della stima di vittoria rispetto all'imitazione
     validation_fraction: 0.15     # quota di PARTITE (non di decisioni) tenuta da parte
     patience: 4
+    max_decisions: {unit: 500}    # decisioni usate per partita: 600 partite da 1000 non stanno in RAM
   rl:
     seeds_start: 2000000          # mappe disgiunte da valutazione e registrazione
     seeds_end: 9000000

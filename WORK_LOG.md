@@ -126,6 +126,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Aggiunte all'agente pattuglie aeree e bombe atomiche. Restano al motore: paracadute, regali di unità, coordinamento delle scorte.
 - Dati e rete precedenti: `teacher_unit_senza_scopi`, `imitation_manage_soglie_piatte.pt`.
 - Dashboard: anche le partite di registrazione trasmettono la mappa dal vivo (`record_decisions.py`, voce "Registrazione (rete e AI integrata)"). Prima si vedevano solo valutazioni e RL.
+- Imitazione delle unità fermata da Claude Code per memoria scarsa (oltre 4 GB con 600 partite). `imitation.max_decisions` tiene 500 decisioni per partita, estratte a caso; la rete migliore viene salvata a ogni miglioramento. Nuovo `tests/test_train_imitation.py`. Suite: 253 verdi.
 - TODO: leggere `gestione3_200` e `unita2_200`; RL congiunto su partite varie con ciò che viene adottato.
 
 ### Motore versionato

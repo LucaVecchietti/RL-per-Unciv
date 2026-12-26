@@ -1,12 +1,12 @@
 """Imitazione dell'AI integrata: python train_imitation.py --domain city"""
 
 import argparse
-import copy
 import gzip
 import json
+import random
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import Iterable, Iterator, Optional
 
 import numpy as np
 import torch
@@ -24,16 +24,22 @@ def load_games(folder: Path) -> Iterator[dict]:
             yield json.load(f)
 
 
-def prepare(games: Iterable[dict], encoder: CivEncoder) -> list[list[tuple]]:
-    """Per ogni partita, righe (decisione codificata, scelta del maestro, vittoria, tipo); scarta le scelte obbligate."""
+def prepare(games: Iterable[dict], encoder: CivEncoder, limit: Optional[int] = None) -> list[list[tuple]]:
+    """
+    Per ogni partita, righe (decisione codificata, scelta del maestro, vittoria, tipo); scarta le scelte obbligate.
+
+    `limit`: decisioni tenute per partita, estratte in modo uniforme (con tutte, le unità non starebbero in RAM).
+    """
     result = []
     for game in games:
         won = float(game["result"]["won"])
         rows = []
-        for d in game["decisions"]:
-            if len(d["options"]) > 1:
-                state, ids, features = encoder.encode(d)
-                rows.append(((state.astype(np.float16), ids, features.astype(np.float16)), d["teacher"], won, d["type"]))
+        decisions = [d for d in game["decisions"] if len(d["options"]) > 1]
+        if limit and len(decisions) > limit:
+            decisions = random.Random(game["seed"]).sample(decisions, limit)
+        for d in decisions:
+            state, ids, features = encoder.encode(d)
+            rows.append(((state.astype(np.float16), ids, features.astype(np.float16)), d["teacher"], won, d["type"]))
         result.append(rows)
     return result
 
@@ -71,7 +77,8 @@ if __name__ == "__main__":
         encoder = ENCODERS[args.domain](game.vocabulary())
     finally:
         game.close()
-    games = prepare(load_games(Path(cfg["data_dir"]) / f"teacher_{args.domain}"), encoder)
+    games = prepare(load_games(Path(cfg["data_dir"]) / f"teacher_{args.domain}"), encoder,
+                    hyper["max_decisions"].get(args.domain))
     step = round(1 / hyper["validation_fraction"])  # una partita ogni `step`: la verifica comprende tutti i giri di registrazione
     train, valid = [r for i, g in enumerate(games) if i % step for r in g], [r for g in games[::step] for r in g]
     counts = Counter(r[3] for r in train)
@@ -81,7 +88,8 @@ if __name__ == "__main__":
 
     policy = DecisionPolicy(encoder, **cfg["net"])
     optimizer = torch.optim.AdamW(policy.parameters(), lr=hyper["learning_rate"], weight_decay=hyper["weight_decay"])
-    best, best_weights, stale = float("inf"), None, 0
+    best, stale = float("inf"), 0
+    target = Path(cfg["save_dir"]) / f"imitation_{args.domain}.pt"
     for epoch in range(1, hyper["epochs"] + 1):
         policy.train()
         order = rng.permutation(len(train))
@@ -97,12 +105,10 @@ if __name__ == "__main__":
         report = evaluate(policy, valid, hyper["batch_size"])
         print(epoch, round(report["loss"], 4), "accordo (modello, caso):", report["agree"], flush=True)
         if report["loss"] < best:
-            best, best_weights, stale = report["loss"], copy.deepcopy(policy.state_dict()), 0
+            best, stale = report["loss"], 0
+            policy.save(target)  # un'interruzione non butta via il lavoro fatto
         else:
             stale += 1
             if stale >= hyper["patience"]:
                 break
-    policy.load_state_dict(best_weights)
-    target = Path(cfg["save_dir"]) / f"imitation_{args.domain}.pt"
-    policy.save(target)
     print("salvato in", target)
