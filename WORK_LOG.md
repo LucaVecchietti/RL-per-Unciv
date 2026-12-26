@@ -111,6 +111,8 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - `UnitActions.getUnitActions(unit)` senza tipo richiede l'interfaccia grafica: si chiede un tipo alla volta.
 - Python: `UnitEncoder` (ambito `unit`), `ArmyEncoder` (ambito `army`), registrazione di più ambiti nelle stesse partite, `decision.record_limits` (1.000 decisioni di unità a partita, campione uniforme). Scelta della rete: 0,3 ms.
 - Provato solo in piccolo (3 partite): il percorso registrazione → imitazione funziona, la qualità non è ancora misurata.
+- RL: `sample_game` estrae al massimo `rl.max_decisions` decisioni per partita e ambito, con i vantaggi calcolati prima sull'intera partita. Con test.
+- Imitazione di `manage` (400 partite varie), sulle 60 tenute da parte: orientamento, vendite e città conquistate come il maestro; dei 194 coloni ordinati dal maestro la rete ne ripete il 23% (77% saltati); difesa 25% di accordo tra molte unità simili; annessioni troppo poche per giudicare. Rischio: espansione più lenta, da verificare sulle partite.
 - Restano al motore: paracadute, pattuglie aeree, bombe atomiche, scorte, regali di unità.
 - TODO: `gestione_200` e `gestione_vari`, registrazione (400 partite) e imitazione di `army` e `unit`, valutazione; campionamento delle decisioni di unità nell'RL; RL congiunto su partite varie.
 

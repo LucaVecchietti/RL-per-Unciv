@@ -8,7 +8,7 @@ import torch
 
 from src.agents.decision_policy import CivEncoder, DecisionPolicy, collate
 from tests.test_decisions import VOCABULARY, make_decision
-from train_decision_rl import advantages, build_batch, compact, predict, update
+from train_decision_rl import advantages, build_batch, compact, predict, sample_game, update
 
 HYPER = {"epochs": 4, "batch_size": 64, "clip": 0.2, "value_weight": 0.5, "reference_weight": 0.0, "max_grad_norm": 0.5}
 
@@ -53,3 +53,20 @@ def test_compact_decisions_and_block_size_do_not_change_the_batch():
     for key in ("action", "old", "gain", "target"):
         assert torch.allclose(whole[key], small[key], atol=1e-2)
     assert torch.allclose(whole["reference"][1], small["reference"][1], atol=1e-2)
+
+
+def test_sampled_game_keeps_advantages_of_the_whole_game():
+    torch.manual_seed(0)
+    policy = DecisionPolicy(CivEncoder(VOCABULARY), hidden=16, embedding=4).eval()
+    decisions = [{**make_decision(opponent=[i] * 10), "action": i % 2} for i in range(20)]
+    values = torch.sigmoid(predict(policy, collate([policy.encoder.encode(d) for d in decisions]))[1]).numpy()
+    gains = advantages(values.astype(np.float64), 1.0, 0.95)
+    kept = sample_game(decisions, policy, True, 0.95, 5, np.random.default_rng(0))
+    assert len(kept) == 5
+    for row in kept:
+        position = next(i for i, d in enumerate(decisions)
+                        if np.array_equal(compact(d, policy)["encoded"][0], row["encoded"][0]))
+        assert row["gain"] == pytest.approx(gains[position], abs=1e-3) and row["action"] == position % 2
+    batch = build_batch(policy, policy, [(kept, {"won": True})], 0.95)
+    assert len(batch["rows"]) == 5 and batch["target"].tolist() == pytest.approx([r["target"] for r in kept])
+    assert "gain" not in sample_game(decisions, policy, True, 0.95, 20, np.random.default_rng(0))[0]

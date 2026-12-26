@@ -46,10 +46,27 @@ def compact(decision: dict, policy: DecisionPolicy) -> dict:
 
 
 @torch.no_grad()
+def sample_game(decisions: list[dict], policy: DecisionPolicy, won: bool, lam: float, limit: int, rng: np.random.Generator) -> list[dict]:
+    """
+    Riduce una partita a `limit` decisioni estratte a caso, già con vantaggio e obiettivo calcolati sull'intera partita.
+
+    Serve alle unità: migliaia di decisioni a partita non starebbero in memoria. Va chiamata con la stessa rete che ha giocato.
+    """
+    rows = [compact(d, policy) for d in decisions]
+    if len(rows) <= limit:
+        return rows
+    values = torch.cat([torch.sigmoid(policy(*collate([r["encoded"] for r in rows[i:i + 512]]))[1])
+                        for i in range(0, len(rows), 512)]).numpy().astype(np.float64)
+    gain = advantages(values, float(won), lam)
+    return [{**rows[i], "gain": gain[i], "target": float(np.clip(values[i] + gain[i], 0.0, 1.0))}
+            for i in sorted(rng.choice(len(rows), limit, replace=False).tolist())]
+
+
+@torch.no_grad()
 def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: list[tuple[list[dict], dict]],
                 lam: float, size: int = 512) -> dict:
     """
-    Prepara l'aggiornamento dalle partite giocate (decisioni complete o ridotte da `compact`).
+    Prepara l'aggiornamento dalle partite giocate (decisioni complete, ridotte da `compact` o estratte da `sample_game`).
 
     Le decisioni restano una per una in "rows": un tensore unico avrebbe per tutte la larghezza dell'elenco più lungo.
     """
@@ -58,10 +75,14 @@ def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: list[t
         if not decisions:
             continue
         rows = [d["encoded"] if "encoded" in d else policy.encoder.encode(d) for d in decisions]
-        values = torch.sigmoid(predict(policy, collate(rows))[1]).numpy().astype(np.float64)
-        gain = advantages(values, float(result["won"]), lam)
         encoded += rows
         actions += [d["action"] for d in decisions]
+        if "gain" in decisions[0]:
+            gains.append(np.array([d["gain"] for d in decisions]))
+            targets.append(np.array([d["target"] for d in decisions]))
+            continue
+        values = torch.sigmoid(predict(policy, collate(rows))[1]).numpy().astype(np.float64)
+        gain = advantages(values, float(result["won"]), lam)
         gains.append(gain)
         targets.append(np.clip(values + gain, 0.0, 1.0))
     action = torch.tensor(actions)
@@ -154,7 +175,8 @@ if __name__ == "__main__":
                                       [*trained, *others.types], choose,
                                       make_live_view(config, game.slot, "rl"), cfg["live"]["turns"],
                                       make_scenario(cfg["scenarios"], seed) if args.varied else None)
-        return {"game": ({domain: [compact(d, policy) for d in decisions if d["type"] in policy.encoder.types]
+        return {"game": ({domain: sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["won"],
+                                              hyper["lambda"], hyper["max_decisions"], np.random.default_rng(seed))
                           for domain, policy in policies.items()}, result)}
 
     while time.time() < deadline:

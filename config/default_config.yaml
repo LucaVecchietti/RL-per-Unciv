@@ -153,6 +153,7 @@ decision:
     learning_rate: 0.0001
     clip: 0.2
     lambda: 0.95
+    max_decisions: 1000           # per partita e per ambito: oltre, se ne estrae un campione (vantaggi sull'intera partita)
     value_weight: 0.5
     reference_weight: 0.02        # freno all'allontanamento dal maestro
     max_grad_norm: 0.5
