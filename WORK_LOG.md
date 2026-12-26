@@ -117,8 +117,15 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Causa probabile: la rete non vedeva ciò su cui il maestro decide i coloni (coloni già presenti o in produzione, soldati, felicità). Aggiunti alle opzioni di `settler`, con altri numeri per `defend`. Su 6 partite, 19 coloni su 19 rispettano la regola ora visibile. Resta da dimostrare che basti: nessuna prova separata su `defend`, dove il maestro sceglie in parte a caso.
 - `ManageEncoder._numbers` passa da 9 a 11: `test_manage_encoder...` ora ricava la posizione dal codificatore. Dati e rete precedenti conservati con il suffisso `_senza_coloni` (rete non più caricabile).
 - Registrazione di `manage`, `unit` e `army` nelle stesse 400 partite; poi imitazione, `gestione2_200` e `unita_200`.
-- Restano al motore: paracadute, pattuglie aeree, bombe atomiche, scorte, regali di unità.
-- TODO: leggere `gestione2_200` e `unita_200`; RL congiunto su partite varie.
+- **Esiti, nessuno dei due adottato.** `gestione2_200` 131 vinte su 200, -9,0 punti rispetto a `acquisti_200` (errore standard 4,5). `unita_200` 27 su 200, -61,0 (3,6): con le unità in mano l'agente crolla.
+- Causa per i coloni: codifica, non informazione. La regola scritta sui numeri visibili riproduce il maestro in 16.108 decisioni su 16.108, ma la rete ne ripeteva il 40%: `_squash` appiattiva le soglie piccole (0 o 1 colono). Aggiunta `_sharp` (stessi numeri a scala piena) e peso maggiore ai tipi rari in `train_imitation.py`. Coloni saltati: dal 57% all'11% (misura in parte su partite usate in addestramento).
+- Causa per le unità: la rete sapeva cosa fare sul posto (fondare 98%, attaccare circa 77%) ma non dove andare (spostamenti dei lavoratori giusti nel 12% dei casi, strade 1%, esplorazione e navi quasi nulle). Le destinazioni del maestro non si ricavano dai numeri delle caselle.
+- Rimedio 1, **scopi** (`RlUnits.withPurposes`): ogni routine del motore (esplorare, curarsi, presidiare, assediare, ...) viene eseguita a vuoto e fermata prima della prima azione; per ogni opzione si dice se è il primo passo verso quello scopo. Per i soldati sono 15 scopi separati tra cui sceglie la rete. **Per civili e aerei uno degli scopi è l'intera routine del maestro**: lì la rete riceve di fatto il suo suggerimento, e se ne può discostare solo con l'RL.
+- Rimedio 2, **correzioni del maestro** (`record_decisions.py --student --round`): gioca in parte la rete, il maestro indica comunque la scelta giusta (tipo `teach`). Serve contro gli errori che si accumulano in situazioni mai viste.
+- Controllo: il maestro che gioca le unità attraverso l'elenco di opzioni vince 3 partite su 6; 9 scelte su 20.633 senza opzione corrispondente. Il giro 0 (200 partite varie) dà la misura vera, da confrontare con il 25% di `maestro_vari`.
+- Aggiunte all'agente pattuglie aeree e bombe atomiche. Restano al motore: paracadute, regali di unità, coordinamento delle scorte.
+- Dati e rete precedenti: `teacher_unit_senza_scopi`, `imitation_manage_soglie_piatte.pt`.
+- TODO: leggere `gestione3_200` e `unita2_200`; RL congiunto su partite varie con ciò che viene adottato.
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

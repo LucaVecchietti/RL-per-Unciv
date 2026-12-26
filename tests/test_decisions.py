@@ -5,6 +5,7 @@ import sys
 import weakref
 
 import pytest
+import numpy as np
 import torch
 
 from src.agents.decision_policy import (ArmyEncoder, BuyEncoder, CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, ManageEncoder,
@@ -232,7 +233,9 @@ def test_manage_encoder_handles_each_kind_of_decision():
 
 def make_unit_decision():
     here = [0, 0, 5] + [1] * 17
-    options = [["Skip", *here], ["Move", 1, 1, 9, *[1] * 17], ["Attack", *here, 30, 12, 60, 100, 0, 0, 1, 0], ["Farm", *here, 6, 1, 0, 0]]
+    none, second = [0] * 18, [0, 1] + [0] * 16  # scopi: solo lo spostamento è il primo passo verso il secondo
+    options = [["Skip", *here, *none], ["Move", 1, 1, 9, *[1] * 17, *second],
+               ["Attack", *here, *none, 30, 12, 60, 100, 0, 0, 1, 0], ["Farm", *here, *none, 6, 1, 0, 0]]
     return {**{k: v for k, v in make_decision("unit", ()).items() if k not in ("techs", "policies")},
             "options": options, "unit": "Worker", "unit_numbers": [100, 2] + [0] * 18 + here}
 
@@ -242,9 +245,30 @@ def test_unit_encoder_compares_each_tile_with_the_current_one():
     state, ids, features = encoder.encode(make_unit_decision())
     assert state.shape == (encoder.state_size,) and features.shape == (4, encoder.option_features)
     assert len(set(ids.tolist())) == 4 and len(set(encoder.index.values())) == len(encoder.index)  # "Repair" compare in due elenchi
-    assert not features[0, 28:].any() and features[1, 30] > 0 and not features[1, 31:].any()
-    assert (features[2, 20:24] > 0).all() and not features[1, 20:28].any()
+    purposes, own, change = features[:, 20:38], features[:, 38:46], features[:, 46:]
+    assert not change[0].any() and change[1, 2] > 0 and not change[1, 3:].any()
+    assert purposes[1].tolist() == second_purpose_only() and not purposes[[0, 2, 3]].any()  # a scala piena, non compressi
+    assert (own[2, :4] > 0).all() and not own[1].any()
     assert DecisionPolicy(encoder, hidden=16, embedding=4).eval().choose(make_unit_decision()) in range(4)
+
+
+def second_purpose_only():
+    return [0.0, 1.0] + [0.0] * 16
+
+
+def test_manage_encoder_keeps_small_counts_apart():
+    encoder = ManageEncoder(VOCABULARY)
+    free, busy = (make_management("settler", [["Nothing", -1], ["Worker", 0, 80, 6, waiting]], places=[[4] * 19]) for waiting in (0, 1))
+    difference = np.abs(encoder.encode(free)[2] - encoder.encode(busy)[2])
+    assert difference.max() >= 0.5  # "nessun colono in giro" contro "uno" decide la scelta
+
+
+def test_live_view_accepts_a_missing_teacher():
+    from src.utils.live_view import LiveView
+    view = LiveView.__new__(LiveView)
+    view._state = {"decisions": []}
+    view.decision({"turn": 3, "type": "unit", "options": [["Skip"], ["Move"]], "teacher": -1}, 0)
+    assert view._state["decisions"][0]["teacher"] == "Skip"
 
 
 def test_army_encoder_handles_each_kind_of_decision():

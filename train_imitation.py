@@ -4,7 +4,7 @@ import argparse
 import copy
 import gzip
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -72,8 +72,11 @@ if __name__ == "__main__":
     finally:
         game.close()
     games = prepare(load_games(Path(cfg["data_dir"]) / f"teacher_{args.domain}"), encoder)
-    held_out = max(1, int(len(games) * hyper["validation_fraction"]))
-    train, valid = [r for g in games[held_out:] for r in g], [r for g in games[:held_out] for r in g]
+    step = round(1 / hyper["validation_fraction"])  # una partita ogni `step`: la verifica comprende tutti i giri di registrazione
+    train, valid = [r for i, g in enumerate(games) if i % step for r in g], [r for g in games[::step] for r in g]
+    counts = Counter(r[3] for r in train)
+    # i tipi rari contano di più, senza arrivare alla parità: con pochi esempi sarebbe solo rumore
+    weight = {kind: (len(train) / (len(counts) * n)) ** 0.5 for kind, n in counts.items()}
     print(f"{len(games)} partite, {len(train)} decisioni di training, {len(valid)} di verifica", flush=True)
 
     policy = DecisionPolicy(encoder, **cfg["net"])
@@ -85,7 +88,8 @@ if __name__ == "__main__":
         for i in range(0, len(order), hyper["batch_size"]):
             part = [train[j] for j in order[i:i + hyper["batch_size"]]]
             logits, value = policy(*collate([r[0] for r in part]))
-            loss = (F.cross_entropy(logits, torch.tensor([r[1] for r in part]))
+            imitation = F.cross_entropy(logits, torch.tensor([r[1] for r in part]), reduction="none")
+            loss = ((imitation * torch.tensor([weight[r[3]] for r in part])).mean()
                     + hyper["value_weight"] * F.binary_cross_entropy_with_logits(value, torch.tensor([r[2] for r in part])))
             optimizer.zero_grad()
             loss.backward()

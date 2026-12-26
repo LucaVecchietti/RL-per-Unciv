@@ -111,6 +111,7 @@ decision:
   timeout: 180                    # secondi massimi senza alcuna riga dal motore
   workers: 3                      # JVM in parallelo (~0.35 GB di RAM ciascuna)
   record_seeds_start: 1000000     # registrazione: mappe disgiunte da valutazione (1..) e RL
+  record_round_seeds: 10000       # mappe riservate a ogni giro di registrazione
   eval_seeds_start: 1
   record_limits: {unit: 1000}     # decisioni conservate per partita (le unità ne prendono migliaia)
   data_dir: "logs/decisions"      # partite registrate (non versionate)

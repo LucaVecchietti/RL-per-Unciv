@@ -22,6 +22,14 @@ l'elenco delle opzioni in quel momento e si segna quale sta per fare. Punti: `Un
 `UnitActions.invokeUnitAction`, saccheggio, riparazione, età dell'oro, bombe atomiche e pattuglie aeree.
 A fine automazione, se resta movimento, la scelta registrata è `Skip`.
 
+Dal 26/12 la registrazione usa un'altra via (`unit` + `teach`): l'agente gioca, e per ogni scelta il motore esegue
+l'automazione a vuoto fermandola prima della prima azione. Così il maestro risponde anche nelle situazioni create dalla rete.
+
+## Scopi
+Ogni opzione porta 18 indicatori: "è il primo passo verso questo scopo?". L'ordine è in `RlUnits` (soldierPurposes, poi
+otherPurposes) e la dimensione in `decision_policy._PURPOSES`. Per i civili e gli aerei uno scopo coincide con la scelta
+del maestro: è un suggerimento, che l'RL può imparare a non seguire.
+
 ## Decisioni collegate
 - `promote`: quale promozione; `upgrade`: se potenziare un'unità e quale; `bombard`: bersaglio di ogni città.
 

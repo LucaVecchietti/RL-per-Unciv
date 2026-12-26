@@ -19,6 +19,9 @@ if __name__ == "__main__":
     parser.add_argument("--config", default="config/default_config.yaml")
     parser.add_argument("--domain", default="civ", help=f"ambiti registrati nelle stesse partite, separati da virgola ({', '.join(ENCODERS)})")
     parser.add_argument("--agent", default="", help="reti già addestrate (separate da virgola) che giocano gli altri ambiti")
+    parser.add_argument("--student", default="", help="reti degli ambiti registrati che giocano una parte delle mosse (quota casuale per partita); "
+                        "il maestro indica comunque la scelta giusta, così la rete impara anche dalle situazioni in cui si mette da sola")
+    parser.add_argument("--round", type=int, default=0, help="giro di registrazione: ogni giro usa mappe proprie e si aggiunge ai precedenti")
     parser.add_argument("--games", type=int, default=600)
     parser.add_argument("--varied", action="store_true", help="civiltà, avversari e mappe varie (decision.scenarios) invece del duello fisso")
     args = parser.parse_args()
@@ -34,23 +37,33 @@ if __name__ == "__main__":
     agent = DecisionAgent.load(p for p in args.agent.split(",") if p)
     if set(agent.types) & set(recorded):
         raise SystemExit("l'ambito registrato deve restare al maestro")
+    student = DecisionAgent.load(p for p in args.student.split(",") if p)
+    if not set(student.types) <= set(recorded):
+        raise SystemExit("--student accetta solo reti degli ambiti registrati")
     folders = {d: Path(cfg["data_dir"]) / f"teacher_{d}" for d in domains}
     for folder in folders.values():
         folder.mkdir(parents=True, exist_ok=True)
-    start_seed = cfg["record_seeds_start"]
+    start_seed = cfg["record_seeds_start"] + args.round * cfg["record_round_seeds"]
     seeds = [s for s in range(start_seed, start_seed + args.games) if not all((f / f"{s}.json.gz").exists() for f in folders.values())]
     print(f"{args.games - len(seeds)} partite registrate in precedenza, {len(seeds)} da giocare", flush=True)
 
-    def choose(decision: dict) -> int:
-        return decision["teacher"] if decision["type"] in recorded else agent.choose(decision)
-
     def task(game, seed: int) -> dict:
+        rng = random.Random(seed)
+        share = rng.random()
+
+        def choose(decision: dict) -> int:
+            if decision["type"] not in recorded:
+                return agent.choose(decision)
+            if decision["type"] in student.types and rng.random() < share:
+                return student.choose(decision)
+            return max(decision["teacher"], 0)  # -1: il maestro farebbe qualcosa che non è tra le opzioni
+
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
                                       [*requested, *agent.types], choose,
                                       scenario=make_scenario(cfg["scenarios"], seed) if args.varied else None)
         kept = {}
         for d in domains:
-            kept[d] = [x for x in decisions if x["type"] in ENCODERS[d].types]
+            kept[d] = [x for x in decisions if x["type"] in ENCODERS[d].types and x["teacher"] >= 0]
             limit = cfg["record_limits"].get(d)
             if limit and len(kept[d]) > limit:  # campione uniforme: non altera le proporzioni tra le scelte del maestro
                 kept[d] = [kept[d][i] for i in sorted(random.Random(seed).sample(range(len(kept[d])), limit))]

@@ -37,7 +37,8 @@ class LiveView:
 
     def decision(self, decision: dict, action: int) -> None:
         """Registra una scelta dell'agente (mostrata alla prossima istantanea)."""
-        name, preferred = decision["options"][action][0], decision["options"][decision["teacher"]][0]
+        name, taught = decision["options"][action][0], decision["teacher"]
+        preferred = decision["options"][taught][0] if taught >= 0 else name  # -1: il maestro non si è espresso
         if "city" in decision:
             name, preferred = (f"{decision['city']['name']}: {n}" for n in (name, preferred))
         recent = self._state["decisions"]

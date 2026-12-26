@@ -270,18 +270,24 @@ index 0000000000000000000000000000000000000000..8ac8e779a4eb5b9be26a9ec206c181da
 +}
 diff --git a/core/src/com/unciv/logic/automation/RlUnits.kt b/core/src/com/unciv/logic/automation/RlUnits.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..67c83f260784cee685daab61ec820d242d1b7d42
+index 0000000000000000000000000000000000000000..bba03b7501868529dff87f9df5e1b1d7ec85767f
 --- /dev/null
 +++ b/core/src/com/unciv/logic/automation/RlUnits.kt
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,317 @@
 +package com.unciv.logic.automation
 +
++import com.unciv.logic.automation.unit.BattleHelper
 +import com.unciv.logic.automation.unit.CityLocationTileRanker
++import com.unciv.logic.automation.unit.CivilianUnitAutomation
++import com.unciv.logic.automation.unit.HeadTowardsEnemyCityAutomation
++import com.unciv.logic.automation.unit.UnitAutomation
++import com.unciv.logic.battle.AirInterception
 +import com.unciv.logic.battle.AttackableTile
 +import com.unciv.logic.battle.Battle
 +import com.unciv.logic.battle.BattleDamage
 +import com.unciv.logic.battle.CityCombatant
 +import com.unciv.logic.battle.MapUnitCombatant
++import com.unciv.logic.battle.Nuke
 +import com.unciv.logic.battle.TargetHelper
 +import com.unciv.logic.city.City
 +import com.unciv.logic.civilization.Civilization
@@ -314,6 +320,9 @@ index 0000000000000000000000000000000000000000..67c83f260784cee685daab61ec820d24
 +    /** Nessuna unità ha bisogno di più scelte in un turno; evita cicli se un'azione non ha effetto. */
 +    private const val MAX_CHOICES = 8
 +    private const val FAR = 30
++    private const val TILE_NUMBERS = 20
++    const val AIR_SWEEP = "AirSweep"
++    const val NUKE = "Nuke"
 +
 +    private val specialActions = setOf(
 +        UnitActionType.SetUp, UnitActionType.FoundCity, UnitActionType.Repair, UnitActionType.HurryResearch, UnitActionType.HurryPolicy,
@@ -328,14 +337,58 @@ index 0000000000000000000000000000000000000000..67c83f260784cee685daab61ec820d24
 +            val view = View(unit)
 +            val options = options(unit, view)
 +            val before = state(unit)
-+            val chosen = options[decider.chooseUnitAction(unit, view.describe(unit), options, -1)]
++            val chosen = options[decider.chooseUnitAction(unit, view.describe(unit), options, taught(unit, options, decider))]
 +            chosen.run()
 +            if (chosen.name == SKIP || state(unit) == before) return
 +        }
 +    }
 +
++    /** Scelta che farebbe l'automazione, come indice in [options]: -1 se non richiesta o se compie un'azione che non è tra le opzioni. */
++    private fun taught(unit: MapUnit, options: List<RlUnitOption>, decider: RlDecider): Int {
++        if (!decider.handles("teach")) return -1
++        val planned = plan(unit) { UnitAutomation.decideUnitMoves(unit); false }.first ?: return 0
++        return options.indexOfFirst { it.name == planned.name && it.tile == planned.tile }
++    }
++
 +    private fun state(unit: MapUnit) = listOf(unit.isDestroyed, unit.getTile().position, unit.currentMovement, unit.action, unit.health,
 +        unit.getTile().improvementInProgress)
++    // endregion
++
++    // region intenzioni dell'automazione
++    /** Interrompe una routine dell'automazione nell'istante in cui sta per agire: dice cosa farebbe senza che accada. */
++    private class Planned(val name: String, val tile: Tile) : RuntimeException() {
++        override fun fillInStackTrace(): Throwable = this
++    }
++
++    /** Unità di cui si sta solo chiedendo l'intenzione; le routine non devono avere effetti. */
++    private var planning: MapUnit? = null
++    fun isPlanning() = planning != null
++
++    /** (Prima azione che [routine] farebbe fare a [unit], o null; se la routine si ritiene comunque soddisfatta, cioè vuole che resti ferma). */
++    private fun plan(unit: MapUnit, routine: () -> Boolean): Pair<Planned?, Boolean> {
++        planning = unit
++        try { return Pair(null, routine()) } catch (planned: Planned) { return Pair(planned, false) } finally { planning = null }
++    }
++
++    /**
++     * Scopi possibili di un'unità; stesso numero e ordine in `UnitEncoder` (Python). Per ogni opzione, 1 = è il primo passo verso quello scopo.
++     * Dicono dove porterebbe ciascuno scopo: quale perseguire, o nessuno, lo decide l'agente.
++     */
++    private val soldierPurposes: List<(MapUnit) -> Boolean> = UnitAutomation.rlPurposes + listOf(
++        BattleHelper::tryDisembarkUnitToAttackPosition, { BattleHelper.tryAttackNearbyEnemy(it) }, HeadTowardsEnemyCityAutomation::tryHeadTowardsEnemyCity)
++    private val otherPurposes: List<(MapUnit) -> Boolean> = listOf(CivilianUnitAutomation::tryRunAwayIfNeccessary,
++        { UnitAutomation.decideUnitMoves(it); false }, UnitAutomation::tryExplore)
++
++    private fun withPurposes(unit: MapUnit, options: List<RlUnitOption>): List<RlUnitOption> {
++        val soldier = unit.isMilitary() && !unit.baseUnit.movesLikeAirUnits
++        val plans = soldierPurposes.map { if (soldier) plan(unit) { it(unit) } else Pair(null, false) } +
++            otherPurposes.map { if (soldier) Pair(null, false) else plan(unit) { it(unit) } }
++        return options.map { option ->
++            val flags = plans.map { (planned, stay) ->
++                if (if (planned == null) stay && option.name == SKIP else planned.name == option.name && planned.tile == option.tile) 1 else 0 }
++            RlUnitOption(option.name, option.tile, option.numbers.take(TILE_NUMBERS) + flags + option.numbers.drop(TILE_NUMBERS), option.run)
++        }
++    }
 +    // endregion
 +
 +    // region registrazione dell'automazione
@@ -347,6 +400,7 @@ index 0000000000000000000000000000000000000000..67c83f260784cee685daab61ec820d24
 +
 +    /** L'automazione sta per far fare a [unit] l'azione [name] su [tile]. */
 +    fun acts(unit: MapUnit, name: String, tile: Tile = unit.getTile()) {
++        if (planning != null) throw Planned(name, tile)
 +        if (watched == null || unit.civ != watched || nested > 0 || unit.isDestroyed || !unit.hasMovement()) return
 +        val view = View(unit)
 +        val options = options(unit, view)
@@ -357,7 +411,7 @@ index 0000000000000000000000000000000000000000..67c83f260784cee685daab61ec820d24
 +
 +    /** Esegue [action], che [unit] compie come un tutt'uno: i movimenti al suo interno non sono scelte a sé. */
 +    fun <T> asOne(unit: MapUnit, name: String, tile: Tile, action: () -> T): T {
-+        if (watched == null) return action()
++        if (watched == null && planning == null) return action()
 +        acts(unit, name, tile)
 +        nested++
 +        try { return action() } finally { nested-- }
@@ -388,6 +442,15 @@ index 0000000000000000000000000000000000000000..67c83f260784cee685daab61ec820d24
 +                Battle.moveAndAttack(MapUnitCombatant(unit), best)
 +            }
 +        }
++        if (unit.baseUnit.movesLikeAirUnits && unit.canAttack()) {
++            val sweeps = unit.hasUnique(UniqueType.CanAirsweep)
++            if (sweeps || unit.isNuclearWeapon()) for (target in here.getTilesInDistance(unit.getRange())) {
++                if (!target.isVisible(unit.civ) || Battle.getMapCombatantOfTile(target)?.getCivInfo()?.isAtWarWith(unit.civ) != true) continue
++                if (sweeps) result += RlUnitOption(AIR_SWEEP, target, view.tile(unit, target, 0f)) { AirInterception.airSweep(MapUnitCombatant(unit), target) }
++                if (unit.isNuclearWeapon() && Nuke.mayUseNuke(MapUnitCombatant(unit), target))
++                    result += RlUnitOption(NUKE, target, view.tile(unit, target, 0f)) { Nuke.NUKE(MapUnitCombatant(unit), target) }
++            }
++        }
 +        val standing by lazy { view.tile(unit, here, 0f) }
 +        if (unit.cache.hasUniqueToBuildImprovements && !here.isCityCenter()) for (improvement in unit.civ.gameInfo.ruleset.tileImprovements.values) {
 +            if (improvement.turnsToBuild < 0 || improvement.name == here.improvementInProgress || improvement.name == here.improvement) continue
@@ -407,7 +470,7 @@ index 0000000000000000000000000000000000000000..67c83f260784cee685daab61ec820d24
 +            result += RlUnitOption(UnitActionType.Pillage.name, here, standing, it)
 +        }
 +        if (unit.hasMovement()) result += RlUnitOption(UnitActionType.DisbandUnit.name, here, standing) { unit.disband() }
-+        return result
++        return withPurposes(unit, result)
 +    }
 +
 +
@@ -608,7 +671,7 @@ index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..4e5a609f0d713441caed904daa07f656
          buildingStats.food *= 3
  
 diff --git a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
-index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..6a0408a8d57703063516fab4c9e5a528eb3cfc83 100644
+index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e73088fed3626e5d7b109866dde40abb8e785c60 100644
 --- a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
 @@ -2,6 +2,8 @@ package com.unciv.logic.automation.civilization
@@ -653,7 +716,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..6a0408a8d57703063516fab4c9e5a528
          }
      }
  
-@@ -439,9 +447,21 @@ object NextTurnAutomation {
+@@ -439,9 +447,23 @@ object NextTurnAutomation {
                      else availablePromotions.toList()
                          .randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
  
@@ -664,7 +727,9 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..6a0408a8d57703063516fab4c9e5a528
          }
 +        val decider = civInfo.rlDecider
 +        if (decider != null && decider.handles("unit")) {
-+            for (unit in sortedUnits) RlUnits.play(unit, decider)
++            // come nell'automazione: coloni e pezzi dell'astronave per primi, così le scorte sanno dove andare
++            val (first, later) = sortedUnits.toList().partition { it.hasUnique(UniqueType.SpaceshipPart) || it.hasUnique(UniqueType.FoundCity) }
++            for (unit in first + later) RlUnits.play(unit, decider)
 +            return
 +        }
 +        if (decider == null || !decider.handles("+unit")) return moveUnits(civInfo, sortedUnits, citiesRequiringManualPlacement)
@@ -676,7 +741,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..6a0408a8d57703063516fab4c9e5a528
          for (unit in sortedUnits) {
              // settlers need to move before automateSettlerEscorting(),
              // move spaceship parts before that to make sure we're not blocking them
-@@ -553,7 +573,9 @@ object NextTurnAutomation {
+@@ -553,7 +575,9 @@ object NextTurnAutomation {
      }
  
      fun automateCityBombardment(civInfo: Civilization) {
@@ -687,7 +752,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..6a0408a8d57703063516fab4c9e5a528
      }
  
      fun automateCities(civInfo: Civilization) {
-@@ -564,16 +586,22 @@ object NextTurnAutomation {
+@@ -564,16 +588,22 @@ object NextTurnAutomation {
                      .sumOf { it.getStatForRanking(RankingType.Force) }
          val civHasSignificantlyWeakerMilitaryThanEnemies =
                  ownMilitaryStrength < sumOfEnemiesMilitaryStrength * 0.66f
@@ -713,7 +778,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..6a0408a8d57703063516fab4c9e5a528
                  if (city.cityConstructions.constructionQueue.isNotEmpty())
                      continue // found a unit to build so move on
              }
-@@ -583,34 +611,46 @@ object NextTurnAutomation {
+@@ -583,34 +613,46 @@ object NextTurnAutomation {
      }
  
      private fun trainSettler(civInfo: Civilization) {
@@ -923,8 +988,32 @@ index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..bc27c383b266c1a637ba06cf911c28e1
  
      private fun useGoldForCityStates(civ: Civilization) {
          // RARE EDGE CASE: If you ally with a city-state, you may reveal more map that includes ANOTHER civ!
+diff --git a/core/src/com/unciv/logic/automation/unit/AirUnitAutomation.kt b/core/src/com/unciv/logic/automation/unit/AirUnitAutomation.kt
+index 36b7bad9efabe9f1003a6926752bf54387ac2d4e..f6153246df57a4d285ba91e687b629c3fb7e7465 100644
+--- a/core/src/com/unciv/logic/automation/unit/AirUnitAutomation.kt
++++ b/core/src/com/unciv/logic/automation/unit/AirUnitAutomation.kt
+@@ -87,6 +87,7 @@ object AirUnitAutomation {
+             tile -> tile.getUnits().any { it.civ.isAtWarWith(unit.civ)
+                 || (tile.isCityCenter() && tile.getCity()!!.civ.isAtWarWith(unit.civ)) }
+             }.minByOrNull { it.aerialDistanceTo(unit.getTile()) } ?: return false
++        com.unciv.logic.automation.RlUnits.acts(unit, com.unciv.logic.automation.RlUnits.AIR_SWEEP, targetTile)
+         AirInterception.airSweep(MapUnitCombatant(unit),targetTile)
+         return !unit.hasMovement()
+     }
+@@ -133,8 +134,10 @@ object AirUnitAutomation {
+             val tilesInRange = unit.currentTile.getTilesInDistanceRange(2..unit.getRange())
+             val highestTileNukeValue = tilesInRange.map { it to getNukeLocationValue(unit, it) }
+                 .maxByOrNull { it.second }
+-            if (highestTileNukeValue != null && highestTileNukeValue.second > 0)
++            if (highestTileNukeValue != null && highestTileNukeValue.second > 0) {
++                com.unciv.logic.automation.RlUnits.acts(unit, com.unciv.logic.automation.RlUnits.NUKE, highestTileNukeValue.first)
+                 Nuke.NUKE(MapUnitCombatant(unit), highestTileNukeValue.first)
++            }
+ 
+             tryRelocateMissileToNearbyAttackableCities(unit)
+         } else {
 diff --git a/core/src/com/unciv/logic/automation/unit/CivilianUnitAutomation.kt b/core/src/com/unciv/logic/automation/unit/CivilianUnitAutomation.kt
-index baf442ccf5ed3dd39622a724e6aeaba73a545294..c6284464250909c785b94adcbffd03c7389997dd 100644
+index baf442ccf5ed3dd39622a724e6aeaba73a545294..b5cf7c8a6924174bfdf5f2d001bf3b79a55151ba 100644
 --- a/core/src/com/unciv/logic/automation/unit/CivilianUnitAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/unit/CivilianUnitAutomation.kt
 @@ -67,6 +67,7 @@ object CivilianUnitAutomation {
@@ -935,7 +1024,15 @@ index baf442ccf5ed3dd39622a724e6aeaba73a545294..c6284464250909c785b94adcbffd03c7
              unit.disband()
              return 
          }
-@@ -167,6 +168,7 @@ object CivilianUnitAutomation {
+@@ -148,6 +149,7 @@ object CivilianUnitAutomation {
+ 
+             if (cityToGainBuilding != null) {
+                 if (unit.currentTile == cityToGainBuilding.getCenterTile()) {
++                    com.unciv.logic.automation.RlUnits.acts(unit, UnitActionType.TriggerUnique.name)
+                     UniqueTriggerActivation.triggerUnique(unique, unit.civ, unit = unit, tile = unit.currentTile)
+                     UnitActionModifiers.activateSideEffects(unit, unique)
+                     return
+@@ -167,6 +169,7 @@ object CivilianUnitAutomation {
              .filter { it.action != null && it.associatedUnique?.type in listOf(UniqueType.OneTimeEnterGoldenAge,
                  UniqueType.OneTimeEnterGoldenAgeTurns) }.firstOrNull()
          if (goldenAgeAction != null) {
@@ -1006,7 +1103,7 @@ index 622321ca19fd7aab3a3326fa8b6d4dae7f43ba68..e66d1405b32392af7960746be7bfb870
  
      /** @return whether there was any progress in placing the improvement. A return value of `false`
 diff --git a/core/src/com/unciv/logic/automation/unit/UnitAutomation.kt b/core/src/com/unciv/logic/automation/unit/UnitAutomation.kt
-index 193c8fe349e250a737928846b882adba809ad2f5..b89667824be02029c5c3d0a6278e0906696cbae8 100644
+index 193c8fe349e250a737928846b882adba809ad2f5..d2174ea20ee4a907eef35b124fa4b7e85341bbfa 100644
 --- a/core/src/com/unciv/logic/automation/unit/UnitAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/unit/UnitAutomation.kt
 @@ -31,7 +31,12 @@ object UnitAutomation {
@@ -1019,14 +1116,19 @@ index 193c8fe349e250a737928846b882adba809ad2f5..b89667824be02029c5c3d0a6278e0906
 +        com.unciv.logic.automation.RlUnits.acts(unit, com.unciv.logic.automation.RlUnits.SKIP)
 +    }
 +
-+    private fun decideUnitMoves(unit: MapUnit) = timeThis("automateUnitMoves") {
++    internal fun decideUnitMoves(unit: MapUnit) = timeThis("automateUnitMoves") {
          check(!unit.civ.isBarbarian) { "Barbarians is not allowed here." }
  
          // Might die next turn - move!
-@@ -220,6 +225,13 @@ object UnitAutomation {
+@@ -220,6 +225,18 @@ object UnitAutomation {
          if (reachableTiles.any()) unit.movement.moveToTile(reachableTiles.toList().random(rng))
      }
  
++    /** RL: gli scopi di un'unità militare di terra o di mare (vedi `RlUnits.withPurposes`). */
++    internal val rlPurposes: List<(MapUnit) -> Boolean> = listOf(::tryAccompanySettlerOrGreatPerson, ::tryGoToRuin, ::tryRetreat, ::tryHealUnit,
++        ::tryHeadTowardsOurSiegedCity, ::tryTakeBackCapturedCity, ::tryHeadTowardsEncampment, ::tryGarrisoningLandUnit,
++        ::tryAdvanceTowardsCloseEnemy, ::tryPrepare, ::tryExplore, ::tryFogBust)
++
 +    /** RL: in cosa [tryUpgradeUnit] potenzierebbe [unit], null = la lascerebbe così. */
 +    internal fun rlUpgrade(unit: MapUnit): String? {
 +        val target = getUnitsToUpgradeTo(unit).minByOrNull { it.cost } ?: return null
@@ -1037,7 +1139,16 @@ index 193c8fe349e250a737928846b882adba809ad2f5..b89667824be02029c5c3d0a6278e0906
      internal fun tryUpgradeUnit(unit: MapUnit): Boolean {
          if (unit.civ.isHuman() && !UncivGame.Current.settings.automatedUnitsCanUpgrade
              && UncivGame.Current.worldScreen?.autoPlay?.isAutoPlayingAndFullAutoPlayAI() == false) return false
-@@ -466,6 +478,7 @@ object UnitAutomation {
+@@ -409,7 +426,7 @@ object UnitAutomation {
+                 && bestTileForHealingRank > unit.rankTileForHealing(currentUnitTile) - unit.getDamageFromTerrain())
+             unit.movement.moveToTile(bestTileForHealing)
+ 
+-        unit.fortifyIfCan()
++        if (!com.unciv.logic.automation.RlUnits.isPlanning()) unit.fortifyIfCan()
+         return true
+     }
+ 
+@@ -466,6 +483,7 @@ object UnitAutomation {
  
          // We CANNOT use invokeUnitAction, since the default unit action contains a popup, which - when automated -
          //  runs a UI action on a side thread leading to crash!

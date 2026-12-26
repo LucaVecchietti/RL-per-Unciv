@@ -20,6 +20,7 @@ _RELIGION = 9          # stato della religione (RlSession.describeReligion), il 
 _RELIGION_STATES = 6
 _TILE_NUMBERS = 20     # descrizione di una casella (RlUnits.View.tile)
 _UNIT_NUMBERS = 20     # descrizione dell'unità (RlUnits.View.describe), seguita dalla sua casella
+_PURPOSES = 18         # scopi di un'unità: l'opzione è il primo passo verso ciascuno? (RlUnits.withPurposes)
 _ACTION_NUMBERS = 8    # numeri propri di attacchi e miglioramenti
 
 Encoded = tuple[np.ndarray, np.ndarray, np.ndarray]
@@ -29,6 +30,11 @@ def _squash(values: Sequence[float]) -> np.ndarray:
     """Comprime grandezze di scala molto diversa mantenendo il segno."""
     array = np.asarray(values, dtype=np.float32)
     return np.sign(array) * np.log1p(np.abs(array)) / 5.0
+
+
+def _sharp(values: np.ndarray) -> np.ndarray:
+    """Copia a scala piena dei valori vicini a zero: "nessun colono in giro" contro "uno" è una soglia, che `_squash` appiattisce."""
+    return np.clip(values, -2.0, 2.0) / 2.0
 
 
 def _owned(index: dict[str, int], names: Iterable[str]) -> np.ndarray:
@@ -168,7 +174,8 @@ class ManageEncoder(CivEncoder):
     types = ("settler", "defend", "conquest", "annex", "raze", "sell", "focus")
     actions = ("Nothing", "Puppet", "Annex", "Raze", "Liberate", "NoFocus", "FoodFocus", "ProductionFocus", "GoldFocus",
                "ScienceFocus", "CultureFocus", "FaithFocus", "GoldGrowthFocus", "ProductionGrowthFocus")
-    _numbers = 11    # numeri propri di un'opzione: il significato dipende dal tipo, i mancanti valgono 0
+    _raw_numbers = 11            # numeri propri di un'opzione: il significato dipende dal tipo, i mancanti valgono 0
+    _numbers = 2 * _raw_numbers  # gli stessi, compressi e a soglia netta
     option_features = _numbers + _PLACE_NUMBERS + len(types)
 
     def __init__(self, vocabulary: dict) -> None:
@@ -190,11 +197,11 @@ class ManageEncoder(CivEncoder):
             _squash(decision["world"]), _squash(decision["place"] or nowhere), *self._setting(decision)])
         options = decision["options"]
         ids = np.array([self.index[o[0]] for o in options], dtype=np.int64)
-        numbers = np.zeros((len(options), self._numbers), dtype=np.float32)
+        numbers = np.zeros((len(options), self._raw_numbers), dtype=np.float32)
         for row, option in zip(numbers, options):
             row[:len(option) - 2] = option[2:]
         places = np.array([*decision["places"], nowhere], dtype=np.float32)[[int(o[1]) for o in options]]
-        return state, ids, np.concatenate([_squash(numbers), _squash(places), np.tile(kind, (len(options), 1))], axis=1)
+        return state, ids, np.concatenate([_squash(numbers), _sharp(numbers), _squash(places), np.tile(kind, (len(options), 1))], axis=1)
 
 
 class ArmyEncoder(ManageEncoder):
@@ -216,11 +223,11 @@ class UnitEncoder(CivEncoder):
 
     domain = "unit"
     types = ("unit",)
-    recorded = ("+unit",)  # il maestro non sceglie da un elenco: il motore osserva le sue azioni
+    recorded = ("unit", "teach")  # "teach": il motore indica anche cosa farebbe l'automazione con quell'unità
     actions = ("Skip", "Move", "Attack", "Pillage", "DisbandUnit", "SetUp", "FoundCity", "Repair", "HurryResearch", "HurryPolicy",
                "HurryWonder", "HurryBuilding", "ConductTradeMission", "FoundReligion", "EnhanceReligion", "CreateImprovement",
-               "SpreadReligion", "RemoveHeresy", "TriggerUnique", "AddInCapital", "Transform")
-    option_features = 2 * _TILE_NUMBERS + _ACTION_NUMBERS
+               "SpreadReligion", "RemoveHeresy", "TriggerUnique", "AddInCapital", "Transform", "AirSweep", "Nuke")
+    option_features = 2 * _TILE_NUMBERS + _PURPOSES + _ACTION_NUMBERS
 
     def __init__(self, vocabulary: dict) -> None:
         super().__init__(vocabulary)
@@ -239,10 +246,12 @@ class UnitEncoder(CivEncoder):
                                 *self._setting(decision)])
         options = decision["options"]
         ids = np.array([self.index[o[0]] for o in options], dtype=np.int64)
-        values = np.zeros((len(options), _TILE_NUMBERS + _ACTION_NUMBERS), dtype=np.float32)
+        values = np.zeros((len(options), _TILE_NUMBERS + _PURPOSES + _ACTION_NUMBERS), dtype=np.float32)
         for row, option in zip(values, options):
             row[:len(option) - 1] = option[1:]
+        purposes = values[:, _TILE_NUMBERS:_TILE_NUMBERS + _PURPOSES].copy()
         values = _squash(values)
+        values[:, _TILE_NUMBERS:_TILE_NUMBERS + _PURPOSES] = purposes
         # quanto ogni casella è meglio o peggio di quella attuale: è ciò che decide uno spostamento
         change = values[:, :_TILE_NUMBERS] - _squash(numbers[_UNIT_NUMBERS:])
         return state, ids, np.concatenate([values, change], axis=1)
