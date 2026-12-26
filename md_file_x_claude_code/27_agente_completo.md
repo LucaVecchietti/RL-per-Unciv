@@ -8,6 +8,12 @@ non ancora apprese e come **avversario**.
 Traguardo misurabile: senza supplente, a Prince, percentuale di vittorie superiore a quella dell'AI integrata
 che gioca al nostro posto sulle stesse mappe.
 
+**Precisazione dell'utente (2026-12-26):** la partita intera deve funzionare su qualsiasi mappa, di qualsiasi dimensione,
+con civiltà diverse. Il duello India-Roma su mappa Tiny resta il banco di prova per confrontare le tappe; addestramento
+e verifica finale usano scenari vari (`decision.scenarios`: 32 civiltà, 11 tipi di mappa, da Tiny a Huge, da 1 a 11 avversari).
+
+**Autonomia:** tra una tappa e l'altra non servono conferme.
+
 ## Perché non basta estendere l'ambiente attuale
 | Problema | Oggi | Serve |
 |---|---|---|

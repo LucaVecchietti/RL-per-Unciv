@@ -7,7 +7,7 @@ import weakref
 import pytest
 import torch
 
-from src.agents.decision_policy import BuyEncoder, CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, collate
+from src.agents.decision_policy import BuyEncoder, CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, ManageEncoder, collate
 from src.envs.decision_game import DecisionGame, EngineError
 from src.utils.game_pool import run_games
 
@@ -209,3 +209,28 @@ def test_pool_frees_finished_games(monkeypatch):
         gc.collect()
     assert sum(ref() is not None for ref in seen) == 0
     assert len(seen) == 20
+
+
+def make_management(kind, options, place=None, places=()):
+    return {**make_decision(kind, ()), "options": options, "world": [3, 1, 0, 1, 900, 0], "place": place,
+            "places": [list(p) for p in places]}
+
+
+def test_manage_encoder_handles_each_kind_of_decision():
+    encoder = ManageEncoder(VOCABULARY)
+    settler = make_management("settler", [["Nothing", -1], ["Worker", 0, 80, 6]], places=[[4] * 19])
+    focus = make_management("focus", [["NoFocus", -1, 1, 0] + [2.0] * 7, ["GoldFocus", -1, 0, 1] + [3.0] * 7], place=[5] * 19)
+    for decision in (settler, focus):
+        state, ids, features = encoder.encode(decision)
+        assert state.shape == (encoder.state_size,) and features.shape == (2, encoder.option_features)
+    _, _, features = encoder.encode(settler)
+    assert not features[0, :-7].any() and (features[1, 9:28] > 0).all()  # solo la seconda opzione ha una città
+    assert DecisionPolicy(encoder, hidden=16, embedding=4).eval().choose(focus) in range(2)
+
+
+def test_scenario_reaches_the_engine(game, monkeypatch):
+    from src.utils.scenarios import Scenario
+    sent, original = [], game._send
+    monkeypatch.setattr(game, "_send", lambda line: (sent.append(line), original(line)))
+    game.play("Prince", 1, "", 10, scenario=Scenario("The Huns", ("Rome", "Siam"), "Inner Sea", "Small"))
+    assert sent[0] == "play Prince 1 Rome,Siam 10 - 0 The_Huns Inner_Sea Small"

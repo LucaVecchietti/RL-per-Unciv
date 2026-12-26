@@ -114,6 +114,20 @@ decision:
   eval_seeds_start: 1
   data_dir: "logs/decisions"      # partite registrate (non versionate)
   save_dir: "models/checkpoints/decision"
+  scenarios:                      # partite varie: civiltà, numero di avversari, tipo e dimensione della mappa
+    salt: 48                      # cambia l'associazione seed -> scenario
+    sizes:                        # peso nell'estrazione e numero di avversari (minimo, massimo)
+      Tiny: {weight: 4, opponents: [1, 2]}
+      Small: {weight: 3, opponents: [2, 4]}
+      Medium: {weight: 2, opponents: [3, 6]}
+      Large: {weight: 0.5, opponents: [5, 8]}
+      Huge: {weight: 0.5, opponents: [7, 11]}
+    map_types: ["Perlin", "Pangaea", "Continent and Islands", "Two Continents", "Three Continents", "Four Corners",
+                "Archipelago", "Fractal", "Inner Sea", "Lakes", "Small Continents"]
+    nations: ["Babylon", "China", "Egypt", "England", "France", "Russia", "Rome", "Arabia", "America", "Japan", "India",
+              "Germany", "The Ottomans", "Korea", "Iroquois", "Persia", "Polynesia", "Siam", "Spain", "Songhai", "Mongolia",
+              "Aztecs", "Inca", "Denmark", "The Huns", "The Netherlands", "Sweden", "Austria", "Carthage", "Byzantium",
+              "Celts", "Ethiopia"]
   live:                           # mappa dal vivo nella dashboard
     dir: "logs/decisions/live"
     turns: 5                      # turni tra due istantanee

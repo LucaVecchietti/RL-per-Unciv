@@ -11,6 +11,7 @@ import yaml
 
 from src.agents.decision_policy import ENCODERS, DecisionAgent
 from src.utils.game_pool import run_games
+from src.utils.scenarios import make_scenario
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Registrazione delle decisioni del maestro")
@@ -18,6 +19,7 @@ if __name__ == "__main__":
     parser.add_argument("--domain", choices=list(ENCODERS), default="civ")
     parser.add_argument("--agent", default="", help="reti già addestrate (separate da virgola) che giocano gli altri ambiti")
     parser.add_argument("--games", type=int, default=600)
+    parser.add_argument("--varied", action="store_true", help="civiltà, avversari e mappe varie (decision.scenarios) invece del duello fisso")
     args = parser.parse_args()
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
@@ -38,7 +40,8 @@ if __name__ == "__main__":
 
     def task(game, seed: int) -> dict:
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
-                                      [*recorded, *agent.types], choose)
+                                      [*recorded, *agent.types], choose,
+                                      scenario=make_scenario(cfg["scenarios"], seed) if args.varied else None)
         return {"seed": seed, "decisions": [d for d in decisions if d["type"] in recorded], "result": result}
 
     began, wins = time.time(), 0

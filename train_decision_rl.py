@@ -13,6 +13,7 @@ from torch.nn import functional as F
 from src.agents.decision_policy import ENCODERS, DecisionAgent, DecisionPolicy, collate
 from src.utils.game_pool import run_games
 from src.utils.live_view import make_live_view
+from src.utils.scenarios import make_scenario
 
 
 def advantages(values: np.ndarray, outcome: float, lam: float) -> np.ndarray:
@@ -104,6 +105,7 @@ if __name__ == "__main__":
     parser.add_argument("--start", help="modello di partenza (predefinito: imitation_<ambito>.pt)")
     parser.add_argument("--domain", choices=list(ENCODERS), default="civ", help="ambito da addestrare")
     parser.add_argument("--agent", default="", help="reti (separate da virgola) che giocano gli altri ambiti, senza cambiare")
+    parser.add_argument("--varied", action="store_true", help="civiltà, avversari e mappe varie (decision.scenarios) invece del duello fisso")
     args = parser.parse_args()
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
@@ -128,7 +130,8 @@ if __name__ == "__main__":
     def task(game, seed: int) -> dict:
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
                                       [*trained, *others.types], choose,
-                                      make_live_view(config, game.slot, "rl"), cfg["live"]["turns"])
+                                      make_live_view(config, game.slot, "rl"), cfg["live"]["turns"],
+                                      make_scenario(cfg["scenarios"], seed) if args.varied else None)
         return {"game": ([compact(d, policy) for d in decisions if d["type"] in trained], result)}
 
     while time.time() < deadline:

@@ -94,6 +94,14 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Registrazione interrotta una volta per memoria di sistema esaurita, ripresa dalle 81 partite salve. Causa trovata con un registro della memoria: `run_games` conservava tutte le partite finite (processo Python oltre 2 GB dopo circa 300 partite). Corretto in `game_pool.py`, con test.
 - TODO: RL sugli acquisti (90 minuti, in corso) e prova sulle 200 mappe (`acquisti_200`).
 
+### Tappa B3 e scenari vari (in preparazione)
+- Obiettivo precisato dall'utente: partita intera su qualsiasi mappa e dimensione, con civiltà diverse; proseguire senza conferme tra le tappe.
+- `src/utils/scenarios.py` e `decision.scenarios`: civiltà, avversari, tipo e dimensione della mappa ricavati dal seed; opzione `--varied` in registrazione, RL e valutazione.
+- `ManageEncoder` (ambito `manage`): coloni, difesa, città conquistate, annessioni, demolizioni, vendite, orientamento dei cittadini.
+- Motore (`RlCities.kt`, più avversari in `RlSession`, parametri di `play`): scritto ma NON ancora compilato né provato, per non togliere memoria all'RL in corso. La patch verrà aggiornata dopo la compilazione.
+- Limite noto: i cittadini si governano con l'orientamento della città, non casella per casella.
+- TODO: compilare, provare su tutte le dimensioni (tempo e memoria), misurare l'agente attuale su scenari vari, registrare e addestrare `manage`.
+
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
 

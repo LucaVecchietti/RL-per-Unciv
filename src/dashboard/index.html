@@ -64,7 +64,7 @@ function gantt(box,g){box.replaceChildren();if(!g.history.length){el(box,"div",{
  names.forEach((n,i)=>{el(s,"text",{x:0,y:i*rh+18},n);el(s,"line",{x1:l,x2:W-14,y1:(i+1)*rh,y2:(i+1)*rh,stroke:"var(--grid)"})});let prev=0;
  g.history.forEach(h=>{const q=el(s,"rect",{x:X(prev)+1,y:names.indexOf(h.strategy)*rh+5,width:Math.max(2,X(h.turn)-X(prev)-2),height:rh-10,rx:3,fill:"var(--me)"});el(q,"title",{},`Turni ${prev}–${h.turn}: ${h.strategy}${h.war?" (in guerra)":""}`);prev=h.turn});
  [0,.5,1].forEach(f=>el(s,"text",{x:X(g.max_turns*f),y:H-4,"text-anchor":f?f==1?"end":"middle":"start"},(f?"":"turno ")+g.max_turns*f))}
-const KIND={tech:"Tecnologia",freetech:"Tecnologia gratuita",policy:"Politica",build:"Costruzione",buygold:"Acquisto con oro",buyfaith:"Acquisto con fede"},ITEM={Nothing:"Nessun acquisto",Tile:"Casella di territorio"};
+const KIND={tech:"Tecnologia",freetech:"Tecnologia gratuita",policy:"Politica",build:"Costruzione",buygold:"Acquisto con oro",buyfaith:"Acquisto con fede",settler:"Colono",defend:"Difesa",conquest:"Città conquistata",annex:"Annessione",raze:"Demolizione",sell:"Vendita",focus:"Orientamento dei cittadini"},ITEM={Nothing:"Niente",Tile:"Casella di territorio"};
 const DOMAIN={civ:"tecnologie e politiche",city:"città"};
 const EVAL={citta:"Agente con le città, dopo l'RL",cittaimit:"Agente con le città, sola imitazione",rl:"Agente dopo l'RL (tecnologie e politiche)",imitation:"Agente di sola imitazione",maestro:"AI integrata"},COND={altri:"altre 8 civiltà",king:"difficoltà King"};
 function evalName(l){const [who,...rest]=l.split("_"),c=rest.join("_");return (EVAL[who]||who)+(COND[c]?" · "+COND[c]:" · Roma, Prince")}

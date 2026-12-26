@@ -6,6 +6,7 @@ import threading
 from typing import Callable, Iterable, Optional
 
 from src.utils.live_view import LiveView
+from src.utils.scenarios import Scenario
 
 Chooser = Callable[[dict], int]
 
@@ -38,7 +39,8 @@ class DecisionGame:
 
     def play(self, difficulty: str, seed: int, opponent: str, max_turns: int,
              types: Iterable[str] = (), choose: Optional[Chooser] = None,
-             live: Optional[LiveView] = None, live_turns: int = 0) -> tuple[list[dict], dict]:
+             live: Optional[LiveView] = None, live_turns: int = 0,
+             scenario: Optional[Scenario] = None) -> tuple[list[dict], dict]:
         """
         Gioca una partita.
 
@@ -46,6 +48,7 @@ class DecisionGame:
             types: decisioni affidate a `choose`; vuoto = il motore gioca da solo e tutto viene registrato.
             choose: riceve la decisione e restituisce l'indice dell'opzione.
             live: se presente, riceve un'istantanea della partita ogni `live_turns` turni.
+            scenario: civiltà, avversari e mappa; sostituisce `opponent`. Senza, duello dell'India su mappa Tiny.
 
         Returns:
             (decisioni, risultato); con `choose` ogni decisione contiene anche "action".
@@ -53,8 +56,11 @@ class DecisionGame:
         types = list(types)
         if bool(types) != (choose is not None):
             raise ValueError("types e choose vanno indicati insieme")
+        setting = ""
+        if scenario:
+            opponent, setting = scenario.arguments
         self._send(f"play {difficulty} {seed} {opponent} {max_turns} {','.join(types) or '-'}"
-                   + (f" {live_turns}" if live else ""))
+                   + (f" {live_turns if live else 0} {setting}" if setting else f" {live_turns}" if live else ""))
         if live:
             live.start(seed, difficulty, opponent, max_turns)
         decisions: list[dict] = []

@@ -11,6 +11,7 @@ from src.agents.decision_policy import DecisionAgent
 from src.utils.files import write_atomic
 from src.utils.game_pool import run_games
 from src.utils.live_view import make_live_view
+from src.utils.scenarios import make_scenario
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Valutazione sulle mappe mai viste")
@@ -19,6 +20,7 @@ if __name__ == "__main__":
     parser.add_argument("--games", type=int, default=80)
     parser.add_argument("--label", help="nome del file dei risultati")
     parser.add_argument("--opponents", help="avversari separati da virgola, a rotazione sulle mappe (predefinito: config)")
+    parser.add_argument("--varied", action="store_true", help="civiltà, avversari e mappe varie (decision.scenarios) invece del duello fisso")
     parser.add_argument("--difficulty", help="difficoltà (predefinita: config)")
     parser.add_argument("--watch", type=float, metavar="SECONDI",
                         help="una partita alla volta, un turno ogni SECONDI, da guardare nella dashboard")
@@ -35,16 +37,18 @@ if __name__ == "__main__":
     difficulty = args.difficulty or cfg["difficulty"]
 
     def task(game, seed: int) -> dict:
-        opponent = opponents[seed % len(opponents)]
+        scenario = make_scenario(cfg["scenarios"], seed) if args.varied else None
+        opponent = ", ".join(scenario.opponents) if scenario else opponents[seed % len(opponents)]
         role = "watch" if args.watch else "agent" if policy else "teacher"
         live = {"live": make_live_view(config, game.slot, role, args.watch),
-                "live_turns": 1 if args.watch else cfg["live"]["turns"]}
+                "live_turns": 1 if args.watch else cfg["live"]["turns"], "scenario": scenario}
         if policy is None:
             _, result = game.play(difficulty, seed, opponent, cfg["max_turns"], **live)
         else:
             _, result = game.play(difficulty, seed, opponent, cfg["max_turns"],
                                   policy.types, policy.choose, **live)
-        return {**result, "opponent": opponent, "difficulty": difficulty}
+        setting = {"nation": scenario.nation, "map_type": scenario.map_type, "map_size": scenario.map_size} if scenario else {}
+        return {**result, "opponent": opponent, "difficulty": difficulty, **setting}
 
     first = cfg["eval_seeds_start"]
     out = Path(cfg["data_dir"]) / f"eval_{label}.json"

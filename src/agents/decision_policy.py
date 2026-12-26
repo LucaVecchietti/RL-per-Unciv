@@ -144,7 +144,44 @@ class BuyEncoder(CivEncoder):
         return state, ids, features.astype(np.float32)
 
 
-ENCODERS = {encoder.domain: encoder for encoder in (CivEncoder, CityEncoder, BuyEncoder)}
+class ManageEncoder(CivEncoder):
+    """Altre decisioni di città: coloni, difesa, città conquistate, annessioni, vendite, orientamento dei cittadini."""
+
+    domain = "manage"
+    types = ("settler", "defend", "conquest", "annex", "raze", "sell", "focus")
+    actions = ("Nothing", "Puppet", "Annex", "Raze", "Liberate", "NoFocus", "FoodFocus", "ProductionFocus", "GoldFocus",
+               "ScienceFocus", "CultureFocus", "FaithFocus", "GoldGrowthFocus", "ProductionGrowthFocus")
+    _numbers = 9     # numeri propri di un'opzione: il significato dipende dal tipo, i mancanti valgono 0
+    _world = 6       # rivali e mappa (RlSession.describe)
+    option_features = _numbers + _PLACE_NUMBERS + len(types)
+
+    def __init__(self, vocabulary: dict) -> None:
+        super().__init__(vocabulary)
+        self.known = self.index
+        self.index = {name: i for i, name in enumerate([*vocabulary["buildings"], *vocabulary["units"], *self.actions])}
+
+    @property
+    def state_size(self) -> int:
+        """Dimensione del vettore di stato."""
+        return self._scalars + len(self.types) + len(self.known) + self._world + _PLACE_NUMBERS
+
+    def encode(self, decision: dict) -> Encoded:
+        """Restituisce (stato, indici delle opzioni, caratteristiche delle opzioni)."""
+        kind = np.array([float(decision["type"] == name) for name in self.types], dtype=np.float32)
+        nowhere = [0] * _PLACE_NUMBERS
+        state = np.concatenate([
+            *self._civ_state(decision), kind, _owned(self.known, decision["techs"] + decision["policies"]),
+            _squash(decision["world"]), _squash(decision["place"] or nowhere)])
+        options = decision["options"]
+        ids = np.array([self.index[o[0]] for o in options], dtype=np.int64)
+        numbers = np.zeros((len(options), self._numbers), dtype=np.float32)
+        for row, option in zip(numbers, options):
+            row[:len(option) - 2] = option[2:]
+        places = np.array([*decision["places"], nowhere], dtype=np.float32)[[int(o[1]) for o in options]]
+        return state, ids, np.concatenate([_squash(numbers), _squash(places), np.tile(kind, (len(options), 1))], axis=1)
+
+
+ENCODERS = {encoder.domain: encoder for encoder in (CivEncoder, CityEncoder, BuyEncoder, ManageEncoder)}
 
 
 def collate(encoded: Sequence[Encoded]) -> tuple[torch.Tensor, ...]:
