@@ -156,6 +156,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **Piano esteso (File 31, tappa H)**: l'agente giocherà al posto dell'utente nel multiplayer. Ostacoli trovati: versione 4.20.8 contro 4.20.3, mod sconosciute alle reti, avversari umani. Nessun codice ancora.
 - RL a 8 reti fermato di nuovo per memoria dopo 5 cicli (320 partite, 45,9% vinte): `rl.max_decisions` da 1000 a 500 e ripresa alle 18:41 dal quinto ciclo.
 - **Motore 4.20.8-patch1** (versione dell'utente) con le nostre modifiche: `engine/unciv-rl-4.20.8.patch`, jar `unciv/Unciv-4.20.8.jar`; due partite di prova senza errori. L'addestramento usa ancora il motore 4.20.3.
+- **Corretto**: se la JVM muore mentre scrive, la riga tronca faceva fallire tutto l'RL (`JSONDecodeError`); ora la partita viene ritentata (`decision_game.py`, test aggiunto, suite 258). Causa della morte della JVM non nota (nessun `hs_err`). Ripresa dal sesto ciclo.
 - TODO: leggere `completo`; mappe grandi; azioni residue (File 30).
 
 ### Motore versionato

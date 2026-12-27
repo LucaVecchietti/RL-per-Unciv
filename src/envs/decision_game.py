@@ -128,6 +128,8 @@ class DecisionGame:
         watchdog.start()
         try:
             for line in iter(process.stdout.readline, ""):
+                if not line.endswith("\n"):  # la JVM è morta mentre scriveva: riga tronca
+                    break
                 if line.startswith(prefixes):
                     return line.rstrip("\n")
                 if line.startswith("error"):

@@ -334,3 +334,15 @@ def test_extended_network_sees_the_setting_without_changing_its_choices():
         assert torch.allclose(before, after, atol=1e-5)
         assert new.encoder.encode(decision)[0][-2:].tolist() == [0.0, 1.0]
         assert new.extended(vocabulary).encoder.state_size == new.encoder.state_size
+
+
+def test_line_cut_by_a_dead_engine_is_an_engine_error(tmp_path):
+    """La JVM può morire mentre scrive: la riga tronca non va letta, così la partita viene ritentata."""
+    script = tmp_path / "engine.py"
+    script.write_text("import sys\nprint('READY', flush=True)\nsys.stdin.readline()\nsys.stdout.write('Q {\"type\": \"te')\nsys.stdout.flush()\n",
+                      encoding="utf-8")
+    game = DecisionGame("unused.jar")
+    game._command = [sys.executable, str(script)]
+    with pytest.raises(EngineError):
+        game.play("Prince", 1, "Rome", 10, ["tech"], lambda _: 0)
+    assert game._process is None
