@@ -35,10 +35,18 @@ L'agente si aggancia come nei duelli: `civ.rlDecider`, poi `TurnManager(civ).aut
 
 ## Regole di sicurezza
 - Un turno inviato **non si può annullare**: nessun invio a una partita reale senza il consenso dell'utente per quella partita.
+  Consenso dato il 2026-12-27 per la partita multiplayer in corso, in modo `auto`, dopo le prove su copie e la partita di prova. Non vale per altre partite.
 - Limiti diplomatici per partita: civiltà a cui non dichiarare mai guerra e accordi da lasciare all'utente (alleanze con amici).
 - ID utente e password del server si leggono dalle impostazioni locali di Unciv: mai in log, repository o dashboard.
 - Mentre l'agente gioca un turno, l'utente non deve giocarlo in Unciv: vale l'ultimo invio e l'altro va perso.
 - Gli altri giocatori dovrebbero sapere che gioca un'AI, ed essere d'accordo: decide l'utente, ma va chiarito prima di H5.
+
+## Ordine deciso con l'utente (2026-12-27)
+Verifica della partita completa → H1 → velocità Quick/Epic/Marathon, vittoria a tempo e partite fino a 1500 turni → H3 → H2 → H4 → H5 →
+punti deboli (mappe grandi, dominio, difficoltà) → azioni residue.
+
+**H1, stato:** patch applicata al sorgente 4.20.8-patch1 in `unciv/Unciv-4.20.8` (4 conflitti risolti); da compilare e provare quando
+l'addestramento non occupa la memoria.
 
 ## Criterio di adozione
 Su copie di partite reali, con e senza mod: almeno 50 turni consecutivi senza errori, e nelle partite simulate con le stesse regole
