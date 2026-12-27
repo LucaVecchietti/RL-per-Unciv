@@ -82,9 +82,10 @@ class DecisionGame:
         return self._dialogue(choose, live, keep)
 
     def play_turn(self, source: Path, target: Path, nation: str, types: Iterable[str], choose: Chooser,
-                  keep: Optional[Keeper] = None) -> tuple[list[dict], dict]:
+                  keep: Optional[Keeper] = None, end_turn: bool = True) -> tuple[list[dict], dict]:
         """
         Gioca un solo turno di `nation` nella partita salvata in `source` e scrive il risultato in `target`.
+        Senza `end_turn` fa solo le mosse: il turno resta aperto.
 
         `source` non viene modificato. Se non è il turno di `nation` solleva EngineError e `target` non viene scritto.
         Restituisce come `play` (decisioni, esito); nell'esito "next" è la civiltà a cui tocca dopo.
@@ -92,7 +93,7 @@ class DecisionGame:
         paths = [str(Path(path).resolve()) for path in (source, target)]
         if any(" " in path for path in paths):
             raise ValueError("il protocollo del motore non ammette spazi nei percorsi")
-        self._send(f"playturn {paths[0]} {paths[1]} {nation.replace(' ', '_')} {','.join(types)}")
+        self._send(f"playturn {paths[0]} {paths[1]} {nation.replace(' ', '_')} {','.join(types)}" + ("" if end_turn else " moves"))
         return self._dialogue(choose, None, keep)
 
     def _dialogue(self, choose: Optional[Chooser], live: Optional[LiveView], keep: Optional[Keeper]) -> tuple[list[dict], dict]:

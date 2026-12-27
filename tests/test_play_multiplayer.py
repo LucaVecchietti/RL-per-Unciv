@@ -17,13 +17,13 @@ from src.utils.unciv_server import ServerError, UncivServer
 
 ENGINE = '''import sys, pathlib
 print("READY", flush=True)
-_, source, target, nation, types = sys.stdin.readline().split()
+_, source, target, nation, types, *moves = sys.stdin.readline().split()
 if nation != "Holy_Roman_Empire":
     print("error IllegalStateException: non è il turno", flush=True)
     sys.exit()
 print('Q {"type": "tech", "options": [["Pottery", 1], ["Mining", 2]], "teacher": 0}', flush=True)
 answer = sys.stdin.readline().strip()
-pathlib.Path(target).write_text(pathlib.Path(source).read_text() + answer + types)
+pathlib.Path(target).write_text(pathlib.Path(source).read_text() + answer + types + "".join(moves))
 print('E {"turn": 7, "next_turn": 7, "next": "India"}', flush=True)
 '''
 
@@ -43,6 +43,11 @@ def test_single_turn_writes_the_result_and_leaves_the_source(game, tmp_path) -> 
     assert outcome["next"] == "India" and decisions[0]["action"] == 1
     assert (tmp_path / "out.sav").read_text() == "partita act 1tech,unit"
     assert (tmp_path / "in.sav").read_text() == "partita "
+
+
+def test_turn_can_be_left_open(game, tmp_path) -> None:
+    game.play_turn(tmp_path / "in.sav", tmp_path / "out.sav", "Holy Roman Empire", ["tech"], lambda _: 0, end_turn=False)
+    assert (tmp_path / "out.sav").read_text() == "partita act 0techmoves"
 
 
 def test_someone_elses_turn_is_refused(game, tmp_path) -> None:

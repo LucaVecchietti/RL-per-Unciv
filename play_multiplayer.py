@@ -4,6 +4,7 @@ L'agente gioca un turno dell'utente.
 Su una copia:            python play_multiplayer.py partita.sav [--out risultato.sav]
 Nella partita online:    python play_multiplayer.py --online "nome della partita" [--send]
 Senza --send il turno viene giocato e controllato, ma non inviato.
+Con --moves-only fa solo le mosse e lascia aperto il turno: è così che lo usa il pulsante "Gioca l'agente" nel gioco.
 """
 
 import argparse
@@ -24,9 +25,9 @@ class UnsafeTurn(RuntimeError):
     """Qualcosa non torna: il turno non va inviato."""
 
 
-def play_copy(config: dict, source: Path, target: Path, nation: str) -> tuple[Counter, dict]:
+def play_copy(config: dict, source: Path, target: Path, nation: str, end_turn: bool = True) -> tuple[Counter, dict]:
     """
-    Gioca un turno di `nation` partendo da `source`; scrive la partita risultante in `target` e l'anteprima in `target`.preview.
+    Gioca un turno di `nation` partendo da `source` (solo le mosse senza `end_turn`); scrive la partita risultante in `target` e l'anteprima in `target`.preview.
 
     Lavora su copie di partita e mod dentro `multiplayer.work_dir`: i file dell'utente vengono solo letti.
     Restituisce (quante volte ogni scelta è stata fatta, esito del motore).
@@ -50,10 +51,10 @@ def play_copy(config: dict, source: Path, target: Path, nation: str) -> tuple[Co
         moves[decision["type"], decision["options"][index][0]] += 1
         return index
 
-    game = DecisionGame.from_config(config, work)
+    game = DecisionGame.from_config({**config, "decision": {**config["decision"], "jar_path": cfg["jar_path"]}}, work)
     try:
         # "teach": per le unità il motore indica anche cosa farebbe l'automazione, che decide sulle azioni sconosciute alle reti
-        _, outcome = game.play_turn(copy, result, nation, [*agent.types, "teach"], choose, keep=lambda _: None)
+        _, outcome = game.play_turn(copy, result, nation, [*agent.types, "teach"], choose, keep=lambda _: None, end_turn=end_turn)
     finally:
         game.close()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -118,11 +119,14 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, help="dove scrivere il risultato (predefinito: multiplayer.work_dir/risultato.sav)")
     parser.add_argument("--online", metavar="NOME", help="nome della partita nell'elenco multiplayer del gioco")
     parser.add_argument("--send", action="store_true", help="invia il turno al server (solo partite in multiplayer.allowed)")
+    parser.add_argument("--moves-only", action="store_true", help="fa le mosse senza chiudere il turno")
     parser.add_argument("--nation", help="civiltà da giocare (predefinita: config)")
     parser.add_argument("--config", default="config/default_config.yaml")
     args = parser.parse_args()
     if bool(args.game) == bool(args.online):
         raise SystemExit("indicare una partita salvata oppure --online")
+    if args.online and args.moves_only:
+        raise SystemExit("--moves-only vale solo per una partita salvata")
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f)
     cfg = config["multiplayer"]
@@ -140,6 +144,6 @@ if __name__ == "__main__":
         out = args.out or Path(cfg["work_dir"]) / "risultato.sav"
         if out.resolve() == args.game.resolve():
             raise SystemExit("--out non può essere la partita di partenza")
-        moves, outcome = play_copy(config, args.game, out, cfg["nation"])
+        moves, outcome = play_copy(config, args.game, out, cfg["nation"], not args.moves_only)
         print(f"Turno {outcome['turn']} giocato; ora tocca a {outcome['next']} (turno {outcome['next_turn']}). Salvato in {out}")
     show(moves)

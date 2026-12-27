@@ -104,6 +104,7 @@ strategic:
 
 # --- Agente completo (File 27): decisioni singole con partita in memoria ---
 multiplayer:                      # l'agente gioca i turni dell'utente (md_file_x_claude_code/31_multiplayer.md)
+  jar_path: "unciv/Unciv-5.0.10-agente.jar"  # gioco con il pulsante "Gioca l'agente"; muove anche le copie
   unciv_dir: "C:/Users/lucav/Desktop"       # cartella del gioco dell'utente (mod, impostazioni, elenco partite): solo letta
   server: "https://uncivserver.xyz"
   timeout: 60                     # secondi per ogni richiesta al server

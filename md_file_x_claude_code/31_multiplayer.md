@@ -56,7 +56,10 @@ va portata la patch anche alla versione usata dai giocatori; la 4.20.8 resta uti
 consecutivi senza errori, fino alla vittoria (gli altri umani passavano il turno, quindi non misura la forza). Proposte non ripetute a ogni turno: 15 in 35 turni.
 Il criterio dei 50 turni non è stato raggiunto solo perché la partita è finita prima.
 
-**H4, stato (27/12): bloccato dal server.** Codice e controlli pronti e provati su un server locale; uncivserver.xyz (Cloudflare) permette di scaricare ma risponde 403
+**H4, soluzione scelta dall'utente (27/12): agente dentro il gioco, FATTO.** `gioca_unciv.bat` avvia Unciv con il pulsante "Gioca l'agente": l'agente muove, l'utente controlla
+e preme "Fine turno", l'invio lo fa il gioco. Verificato su una partita online di prova (2 turni riletti dal server). H5 è quindi "un clic per turno", non automatico.
+
+**H4, primo tentativo: programma esterno, bloccato dal server.** Codice e controlli pronti e provati su un server locale; uncivserver.xyz (Cloudflare) permette di scaricare ma risponde 403
 ai caricamenti di un programma che non è il gioco. Strade, da scegliere con l'utente: agente dentro il client Unciv, server proprio, permesso del gestore.
 Prima del primo invio vero tutti i giocatori devono essere passati alla 5.0.10-patch1.
 

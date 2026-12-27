@@ -24,6 +24,58 @@ index 783ce738c3d44a2a8556530588aaeb83b715deb1..72793cc7bec1cdf7223473d60fa846de
      fun tryTrainMilitaryUnit(city: City) {
          if (city.isPuppet) return
          if ((city.cityConstructions.getCurrentConstruction() as? BaseUnit)?.isMilitary == true)
+diff --git a/core/src/com/unciv/logic/automation/RlAgentTurn.kt b/core/src/com/unciv/logic/automation/RlAgentTurn.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..dafd53d613490994f884b0397ed31b7ae78a561e
+--- /dev/null
++++ b/core/src/com/unciv/logic/automation/RlAgentTurn.kt
+@@ -0,0 +1,46 @@
++package com.unciv.logic.automation
++
++import com.unciv.logic.GameInfo
++import com.unciv.logic.files.UncivFiles
++import java.io.File
++import java.util.concurrent.TimeUnit
++
++/**
++ * RL: fa giocare all'agente esterno le mosse del turno in corso, senza chiudere il turno.
++ *
++ * Il programma dell'agente è nella proprietà `unciv.agent` (parti separate da `|`), avviato in `unciv.agent.dir`; senza, il gioco è quello originale.
++ * Riceve: `<partita> --out <risultato> --nation <civiltà> --moves-only`.
++ */
++object RlAgentTurn {
++    private val command = System.getProperty("unciv.agent").orEmpty().split('|').filter { it.isNotBlank() }
++    private const val timeoutMinutes = 5L
++
++    val isAvailable get() = command.isNotEmpty()
++
++    /** Partita dopo le mosse dell'agente; [game] non viene modificata. Bloccante. Solleva un'eccezione se qualcosa non torna. */
++    fun play(game: GameInfo): GameInfo {
++        val folder = kotlin.io.path.createTempDirectory("unciv-agente").toFile()
++        try {
++            val source = File(folder, "prima.sav")
++            val target = File(folder, "dopo.sav")
++            val log = File(folder, "agente.log")
++            source.writeText(UncivFiles.gameInfoToString(game.clone(), forceZip = true), Charsets.UTF_8)
++            val process = ProcessBuilder(command + listOf(source.path, "--out", target.path, "--nation", game.currentPlayerCiv.civName, "--moves-only"))
++                .directory(System.getProperty("unciv.agent.dir")?.let { File(it) }).redirectErrorStream(true).redirectOutput(log).start()
++            if (!process.waitFor(timeoutMinutes, TimeUnit.MINUTES)) {
++                process.destroyForcibly()
++                error("l'agente non ha risposto in $timeoutMinutes minuti")
++            }
++            check(process.exitValue() == 0 && target.exists()) { log.readLines().lastOrNull { it.isNotBlank() } ?: "l'agente si è fermato" }
++            val result = UncivFiles.gameInfoFromString(target.readText(Charsets.UTF_8))
++            check(result.gameId == game.gameId && result.turns == game.turns && result.currentPlayer == game.currentPlayer) {
++                "il risultato non è lo stesso turno della stessa partita"
++            }
++            result.isUpToDate = game.isUpToDate
++            result.gameParameters.multiplayerServerUrl = game.gameParameters.multiplayerServerUrl
++            // le unità lasciate ferme sono una scelta dell'agente: il gioco non deve richiederle una per una
++            for (unit in result.currentPlayerCiv.units.getCivUnits()) unit.due = false
++            return result
++        } finally { folder.deleteRecursively() }
++    }
++}
 diff --git a/core/src/com/unciv/logic/automation/RlCities.kt b/core/src/com/unciv/logic/automation/RlCities.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..025ca99570fd87ed442109d301d856f96f10836b
@@ -2402,6 +2454,124 @@ index 451c262a5f8c3f928b98da18fe0c33f338f86a0c..2d78a3743bd0ca648cae4a17325cd908
      /**
       * Scales the value to a more meaningful range, where 10 is 2, and 5 is 1, and 0 is 0
       */
+diff --git a/core/src/com/unciv/ui/screens/worldscreen/WorldScreen.kt b/core/src/com/unciv/ui/screens/worldscreen/WorldScreen.kt
+index b31da0c46accb8539ea77e7ada4d28757ee71441..88ce202fb407a607c1fc5c8fed8d19ef70558d9c 100644
+--- a/core/src/com/unciv/ui/screens/worldscreen/WorldScreen.kt
++++ b/core/src/com/unciv/ui/screens/worldscreen/WorldScreen.kt
+@@ -13,6 +13,7 @@ import com.unciv.view.GameView
+ import com.unciv.view.MapUnitView
+ import com.unciv.view.getCapital
+ import com.unciv.logic.UncivShowableException
++import com.unciv.logic.automation.RlAgentTurn
+ import com.unciv.logic.civilization.Civilization
+ import com.unciv.logic.civilization.PlayerType
+ import com.unciv.logic.civilization.diplomacy.DiplomaticStatus
+@@ -55,6 +56,7 @@ import com.unciv.ui.screens.worldscreen.mainmenu.WorldScreenMusicPopup
+ import com.unciv.ui.screens.worldscreen.minimap.MapOverlayToggleButton
+ import com.unciv.ui.screens.worldscreen.minimap.Minimap
+ import com.unciv.ui.screens.worldscreen.minimap.MinimapHolder
++import com.unciv.ui.screens.worldscreen.status.AgentButton
+ import com.unciv.ui.screens.worldscreen.status.AutoPlayStatusButton
+ import com.unciv.ui.screens.worldscreen.status.MultiplayerStatusButton
+ import com.unciv.ui.screens.worldscreen.status.NextTurnButton
+@@ -746,6 +748,10 @@ class WorldScreen(
+ 
+         updateAutoPlayStatusButton()
+         updateMultiplayerStatusButton()
++        if (RlAgentTurn.isAvailable) {
++            if (statusButtons.agentButton == null) statusButtons.agentButton = AgentButton(this)
++            statusButtons.agentButton!!.update()
++        }
+ 
+         statusButtons.update(false)
+         val maxWidth = stage.width - techPolicyAndDiplomacy.width - 25f
+diff --git a/core/src/com/unciv/ui/screens/worldscreen/status/AgentButton.kt b/core/src/com/unciv/ui/screens/worldscreen/status/AgentButton.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..1aff384664e2d1387f34306a6897ff72183d1388
+--- /dev/null
++++ b/core/src/com/unciv/ui/screens/worldscreen/status/AgentButton.kt
+@@ -0,0 +1,50 @@
++package com.unciv.ui.screens.worldscreen.status
++
++import com.unciv.logic.automation.RlAgentTurn
++import com.unciv.ui.components.extensions.isEnabled
++import com.unciv.ui.components.input.onClick
++import com.unciv.ui.images.IconTextButton
++import com.unciv.ui.popups.Popup
++import com.unciv.ui.screens.worldscreen.WorldScreen
++import com.unciv.utils.Concurrency
++import com.unciv.utils.Log
++
++/** RL: l'agente fa le mosse del turno; il giocatore le controlla e chiude il turno con il solito pulsante. */
++class AgentButton(private val worldScreen: WorldScreen) : IconTextButton("Gioca l'agente", null, 24) {
++    init {
++        pad(12f)
++        onClick { play() }
++    }
++
++    fun update() {
++        isEnabled = worldScreen.isPlayersTurn && !worldScreen.autoPlay.isAutoPlaying()
++            && !worldScreen.waitingForAutosave && !worldScreen.isNextTurnUpdateRunning()
++    }
++
++    private fun play() {
++        if (!worldScreen.isPlayersTurn || worldScreen.autoPlay.isAutoPlaying()) return
++        val game = worldScreen.gameInfo
++        label.setText("L'agente sta giocando...")
++        isEnabled = false
++        worldScreen.autoPlay.runAutoPlayJobInNewThread("AgentTurn", worldScreen, false) {
++            try {
++                val result = RlAgentTurn.play(game)
++                // nel frattempo può essere stata aperta un'altra partita
++                if (worldScreen.game.gameInfo === game) Concurrency.run("AgentTurnLoad") {
++                    worldScreen.game.loadGame(result, skipPlayerReadyScreen = true)
++                }
++            } catch (ex: Exception) {
++                Log.error("Turno dell'agente non riuscito", ex)
++                Concurrency.runOnGLThread {
++                    label.setText("Gioca l'agente")
++                    worldScreen.isPlayersTurn = true
++                    worldScreen.shouldUpdate = true
++                    Popup(worldScreen).apply {
++                        addGoodSizedLabel("L'agente non ha giocato e la partita non è cambiata.\n${ex.message}").row()
++                        addCloseButton()
++                    }.open()
++                }
++            }
++        }
++    }
++}
+diff --git a/core/src/com/unciv/ui/screens/worldscreen/status/StatusButtons.kt b/core/src/com/unciv/ui/screens/worldscreen/status/StatusButtons.kt
+index 072d311e9e57e69dda71adec69b57b9e6a834d1f..7f31b2cc870a785837ac03c32c544cc5063ad935 100644
+--- a/core/src/com/unciv/ui/screens/worldscreen/status/StatusButtons.kt
++++ b/core/src/com/unciv/ui/screens/worldscreen/status/StatusButtons.kt
+@@ -9,6 +9,7 @@ class StatusButtons(
+     var autoPlayStatusButton: AutoPlayStatusButton? = null
+     var multiplayerStatusButton: MultiplayerStatusButton? = null
+     var smallUnitButton: SmallUnitButton? = null
++    var agentButton: AgentButton? = null
+     private val padXSpace = 10f
+     private val padYSpace = 5f
+     
+@@ -28,6 +29,10 @@ class StatusButtons(
+                 row()
+                 add(it).padTop(padYSpace).right()
+             }
++            agentButton?.let {
++                row()
++                add(it).padTop(padYSpace).right()
++            }
+             multiplayerStatusButton?.let {
+                 row()
+                 add(it).padTop(padYSpace).right()
+@@ -35,6 +40,7 @@ class StatusButtons(
+         } else {
+             multiplayerStatusButton?.let { add(it).padRight(padXSpace).top() }
+             autoPlayStatusButton?.let { add(it).padRight(padXSpace).top() }
++            agentButton?.let { add(it).padRight(padXSpace).top() }
+             smallUnitButton?.let { add(it).padRight(padXSpace).top() }
+             add(nextTurnButton)
+         }
 diff --git a/core/src/com/unciv/view/MapUnitView.kt b/core/src/com/unciv/view/MapUnitView.kt
 index 6b644b9e504f4d8656f72100d43e7f447b344b7d..50d3e547d94714e4997938922404741e276ca494 100644
 --- a/core/src/com/unciv/view/MapUnitView.kt
@@ -2473,7 +2643,7 @@ index 6b644b9e504f4d8656f72100d43e7f447b344b7d..50d3e547d94714e4997938922404741e
      }
      fun tryMoveToTile(tileView: TileView): Boolean {
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index ccda80c8bc59126edc536cf9349141aaa3536f35..221348df870ccb27199154cc7c8130bcd89a5a49 100644
+index ccda80c8bc59126edc536cf9349141aaa3536f35..a57b5a7dc8426707e8415ca70cf48dd0ffc7b2f5 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -2484,7 +2654,7 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..221348df870ccb27199154cc7c8130bc
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -36,9 +37,441 @@ import kotlin.system.exitProcess
+@@ -36,9 +37,453 @@ import kotlin.system.exitProcess
  
  internal object DesktopLauncher {
  
@@ -2603,17 +2773,29 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..221348df870ccb27199154cc7c8130bc
 +                                println("V " + RlSession.vocabulary(com.unciv.models.ruleset.RulesetCache[com.unciv.models.metadata.GameParameters().baseRuleset]!!))
 +                                System.out.flush()
 +                            } else if (trimmed.startsWith("playturn ")) {
-+                                // playturn <file partita> <file risultato> <nazione> <tipi> → gioca un solo turno, vedi RlSession.playSingleTurn
++                                // playturn <file partita> <file risultato> <nazione> <tipi> [moves] → un solo turno ("moves": senza chiuderlo), vedi RlSession.playSingleTurn
 +                                try {
 +                                    val parts = trimmed.split(" ")
 +                                    val gameInfo = UncivFiles.gameInfoFromString(java.io.File(parts[1]).readText(Charsets.UTF_8))
-+                                    RlSession(gameInfo, parts[4].split(",").toSet(), reader).playSingleTurn(parts[3].replace('_', ' ')) {
++                                    RlSession(gameInfo, parts[4].split(",").toSet(), reader).playSingleTurn(parts[3].replace('_', ' '), parts.getOrNull(5) != "moves") {
 +                                        // stesso formato con cui il gioco carica le partite sul server
 +                                        java.io.File(parts[2]).writeText(UncivFiles.gameInfoToString(gameInfo, forceZip = true, updateChecksum = true), Charsets.UTF_8)
 +                                        java.io.File(parts[2] + ".preview").writeText(UncivFiles.gameInfoToString(gameInfo.asPreview()), Charsets.UTF_8)
 +                                    }
 +                                } catch (e: Throwable) {
 +                                    e.printStackTrace()
++                                    println("error " + "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' '))
++                                }
++                                System.out.flush()
++                            } else if (trimmed.startsWith("agentturn ")) {
++                                // agentturn <file partita> <file risultato> → come il pulsante "Gioca l'agente", senza finestra
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val before = UncivFiles.gameInfoFromString(java.io.File(parts[1]).readText(Charsets.UTF_8))
++                                    val after = com.unciv.logic.automation.RlAgentTurn.play(before)
++                                    java.io.File(parts[2]).writeText(UncivFiles.gameInfoToString(after, forceZip = true, updateChecksum = true), Charsets.UTF_8)
++                                    println("ok ${after.turns}")
++                                } catch (e: Throwable) {
 +                                    println("error " + "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' '))
 +                                }
 +                                System.out.flush()
@@ -2928,10 +3110,10 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..221348df870ccb27199154cc7c8130bc
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..de58998517ead68857bfe604e522cd95189fa3eb
+index 0000000000000000000000000000000000000000..9e4718e2189a81cf166d5483bf854d720530ed65
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,328 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
@@ -3050,9 +3232,10 @@ index 0000000000000000000000000000000000000000..de58998517ead68857bfe604e522cd95
 +
 +    /**
 +     * Gioca solo il turno in corso di [nation] in una partita già avviata, poi lo chiude: dopo tocca al prossimo giocatore umano.
++     * Senza [endTurn] fa solo le mosse e il turno resta aperto.
 +     * Fallisce senza toccare nulla se non è il suo turno. [save] viene chiamata prima di annunciare la fine.
 +     */
-+    fun playSingleTurn(nation: String, save: () -> Unit) {
++    fun playSingleTurn(nation: String, endTurn: Boolean, save: () -> Unit) {
 +        UncivGame.Current.gameInfo = game
 +        val civ = game.currentPlayerCiv
 +        check(civ.civName == nation && civ.isHuman()) { "non è il turno di $nation ma di ${civ.civName}" }
@@ -3061,7 +3244,7 @@ index 0000000000000000000000000000000000000000..de58998517ead68857bfe604e522cd95
 +        civ.rlDecider = this
 +        try {
 +            playTurn(civ)
-+            game.nextTurn()
++            if (endTurn) game.nextTurn()
 +        } finally { civ.rlDecider = null }
 +        save()
 +        println("E {\"turn\":$turn,\"next_turn\":${game.turns},\"next\":${quote(game.currentPlayerCiv.civName)}," +
