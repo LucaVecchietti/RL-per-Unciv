@@ -163,6 +163,8 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Le reti scartano le opzioni che non conoscono (`DecisionPolicy.choose`, test aggiunto): nella 5.0 ci sono "God of Craftsmen" e la produzione "Food". Suite: 259 passati.
 - RL sul motore 4.20.3 interrotto alle 19:40 e **non ripreso**: si gioca sulla 5.0.10. Ultime reti salvate in `vecchio_*.pt`; `completo` non verrà misurato sul motore vecchio.
 - In corso: `governo_510` e `maestro_510` (60 partite varie ciascuno) sul motore 5.0.10, per decidere da dove ripartire con l'addestramento.
+- Misura fermata due volte da una riga del motore illeggibile (`JSONDecodeError`), non riprodotta in 5 partite: causa ignota, forse la stessa delle 19:10. Ora la riga viene
+  mostrata e la partita ritentata (`DecisionGame._parse`, test aggiunto). Le partite già giocate sono state conservate.
 - TODO: leggere `governo_510`/`maestro_510`; estendere il vocabolario delle reti; RL sulla 5.0.10; mappe grandi; azioni residue (File 30).
 
 ### Motore versionato

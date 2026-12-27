@@ -75,7 +75,7 @@ class DecisionGame:
         decisions: list[dict] = []
         while True:
             line = self._read(("D ", "Q ", "E ", "M "))
-            payload = json.loads(line[2:])
+            payload = self._parse(line)
             if line[0] == "M":
                 if live:
                     live.snapshot(payload)
@@ -120,6 +120,15 @@ class DecisionGame:
         except OSError as error:
             self.close()
             raise EngineError(f"JVM terminata: {error}") from error
+
+    def _parse(self, line: str) -> dict:
+        """Contenuto di una riga; se è illeggibile la mostra e chiude la JVM, così la partita viene ritentata."""
+        try:
+            return json.loads(line[2:])
+        except json.JSONDecodeError as error:
+            print(f"riga del motore illeggibile ({error}), lunga {len(line)}: {line[:60]!r} ... {line[-200:]!r}", flush=True)
+            self.close()
+            raise EngineError(f"riga illeggibile: {error}") from error
 
     def _read(self, prefixes: tuple[str, ...]) -> str:
         """Prossima riga del protocollo; uccide la JVM se tace oltre il timeout."""

@@ -348,6 +348,19 @@ def test_line_cut_by_a_dead_engine_is_an_engine_error(tmp_path):
     assert game._process is None
 
 
+def test_garbled_line_is_an_engine_error(tmp_path, capsys) -> None:
+    """Una riga completa ma illeggibile non ferma le altre partite, e resta visibile per capirne la causa."""
+    script = tmp_path / "engine.py"
+    script.write_text("import sys\nprint('READY', flush=True)\nsys.stdin.readline()\nprint('Q {\"type\": \"te', flush=True)\nsys.stdin.readline()\n",
+                      encoding="utf-8")
+    game = DecisionGame("unused.jar")
+    game._command = [sys.executable, str(script)]
+    with pytest.raises(EngineError):
+        game.play("Prince", 1, "Rome", 10, ["tech"], lambda _: 0)
+    assert game._process is None
+    assert "illeggibile" in capsys.readouterr().out
+
+
 def test_policy_skips_options_it_never_knew() -> None:
     """Un'opzione di un'altra versione del gioco non blocca la partita e non viene mai scelta."""
     policy = DecisionPolicy(CivEncoder(VOCABULARY), hidden=16, embedding=4).eval()
