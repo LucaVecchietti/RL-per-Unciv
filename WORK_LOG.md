@@ -154,6 +154,8 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - In corso: 150 partite di registrazione di `minor`, imitazione, RL congiunto a 8 reti fino a mezzanotte, poi `completo`, `governo_completo`, `maestro_completo` (240 partite ciascuno).
 - Registrazione di `minor` fermata a 144 partite per memoria scarsa (16 GB, con altri programmi aperti): `workers` da 3 a 2 e ripresa alle 15:59.
 - **Piano esteso (File 31, tappa H)**: l'agente giocherà al posto dell'utente nel multiplayer. Ostacoli trovati: versione 4.20.8 contro 4.20.3, mod sconosciute alle reti, avversari umani. Nessun codice ancora.
+- RL a 8 reti fermato di nuovo per memoria dopo 5 cicli (320 partite, 45,9% vinte): `rl.max_decisions` da 1000 a 500 e ripresa alle 18:41 dal quinto ciclo.
+- **Motore 4.20.8-patch1** (versione dell'utente) con le nostre modifiche: `engine/unciv-rl-4.20.8.patch`, jar `unciv/Unciv-4.20.8.jar`; due partite di prova senza errori. L'addestramento usa ancora il motore 4.20.3.
 - TODO: leggere `completo`; mappe grandi; azioni residue (File 30).
 
 ### Motore versionato

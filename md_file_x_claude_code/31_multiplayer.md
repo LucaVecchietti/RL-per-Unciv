@@ -46,8 +46,9 @@ L'agente si aggancia come nei duelli: `civ.rlDecider`, poi `TurnManager(civ).aut
 Verifica della partita completa → H1 → velocità Quick/Epic/Marathon, vittoria a tempo e partite fino a 1500 turni → H3 → H2 → H4 → H5 →
 punti deboli (mappe grandi, dominio, difficoltà) → azioni residue.
 
-**H1, stato:** patch applicata al sorgente 4.20.8-patch1 in `unciv/Unciv-4.20.8` (4 conflitti risolti); da compilare e provare quando
-l'addestramento non occupa la memoria.
+**H1, stato:** patch applicata al sorgente 4.20.8-patch1 in `unciv/Unciv-4.20.8` (4 conflitti risolti), salvata in
+`engine/unciv-rl-4.20.8.patch` (base: tag `4.20.8-patch1`), compilata in `unciv/Unciv-4.20.8.jar`. Due partite complete giocate senza errori.
+Manca la prova sui salvataggi dell'utente: serve il comando `playturn` (H2).
 
 ## Criterio di adozione
 Su copie di partite reali, con e senza mod: almeno 50 turni consecutivi senza errori, e nelle partite simulate con le stesse regole
