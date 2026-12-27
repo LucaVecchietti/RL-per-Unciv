@@ -135,8 +135,11 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **Esito dell'RL congiunto (21 cicli, 1344 partite varie): `tutto_vari` 59 vinte su 120, ADOTTATO come agente ufficiale** (`tutto_{civ,city,buy,manage,army,unit}.pt`). Differenze appaiate: +24,2 punti sul maestro (errore standard 5,6), +8,3 sulla partenza `unita2_vari` (5,7), +8,3 su `gestione3_vari` (4,7), +5,8 su `acquisti_vari` (5,5): solo la prima è fuori dal caso.
 - Nel duello fisso `tutto_200` 135 su 200: -7,0 rispetto a `acquisti_200` (4,3), +18,5 sul maestro (4,7). Adottato lo stesso perché l'obiettivo sono le partite varie.
 - Le vittorie per dominio quasi spariscono (46 con `gestione3_200`, 5 con `tutto_200`), quelle culturali salgono da 19 a 54. Mappe grandi ancora deboli: Large 1 su 11, Huge 1 su 5.
-- In corso: altro RL congiunto fino alle 12:30, poi `tutto2_vari` e `tutto_vari` su 240 partite.
-- TODO: leggere `tutto2_vari`; dare all'agente ciò che resta al motore (religione, diplomazia, spie, azioni residue delle unità).
+- **Tappe E e F (File 29): nuovo ambito `govern`**: proposte e risposte diplomatiche, scambi, voto, credenze, grandi personaggi gratuiti, risorse per l'astronave (`RlDiplomacy.kt`, `GovernEncoder`). Prova su 3 partite varie: ogni scelta del maestro è tra le opzioni.
+- **Difetto corretto nel motore:** i grandi personaggi gratuiti ottenuti fuori dal proprio turno andavano persi. Vale anche per il maestro, quindi i riferimenti vanno rimisurati. Motore precedente: `unciv/Unciv-decisions-prima-del-governo.jar`.
+- L'RL a 6 reti ripartito alle 8:22 è stato fermato prima del primo ciclo per includere `govern`.
+- In corso: 150 partite di registrazione, imitazione, RL congiunto a 7 reti fino alle 15:00, poi `governo_vari`, `tutto_vari_nuovo`, `maestro_vari_nuovo` (240 partite ciascuno).
+- TODO: leggere `governo_vari`; decidere se attivare città-stato, barbari e spie; azioni residue delle unità.
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

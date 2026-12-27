@@ -8,14 +8,14 @@ import pytest
 import numpy as np
 import torch
 
-from src.agents.decision_policy import (ArmyEncoder, BuyEncoder, CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, ManageEncoder,
-                                        UnitEncoder, collate)
+from src.agents.decision_policy import (ArmyEncoder, BuyEncoder, CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, GovernEncoder,
+                                        ManageEncoder, UnitEncoder, collate)
 from src.envs.decision_game import DecisionGame, EngineError
 from src.utils.game_pool import run_games
 
 VOCABULARY = {"techs": [["Agriculture", 0], ["Pottery", 1], ["Mining", 1]], "policies": [["Liberty", 0], ["Honor", 0]],
               "buildings": ["Granary", "Walls"], "units": ["Worker"], "perpetual": ["Science"],
-              "improvements": ["Farm", "Repair"], "promotions": ["Shock I"]}
+              "improvements": ["Farm", "Repair"], "promotions": ["Shock I"], "beliefs": ["Desert Folklore"]}
 
 
 def make_decision(kind="tech", options=(("Pottery", 22), ("Mining", 30)), opponent=None):
@@ -285,6 +285,18 @@ def test_army_encoder_handles_each_kind_of_decision():
         state, ids, features = encoder.encode(decision)
         assert state.shape == (encoder.state_size,)
         assert features.shape == (len(decision["options"]), encoder.option_features)
+
+
+def test_govern_encoder_handles_each_kind_of_decision():
+    encoder = GovernEncoder(VOCABULARY)
+    proposals = make_management("diplo", [["Nothing", -1, 1] + [0] * 33, ["DeclareWar", -1, 0] + [2] * 33])
+    for decision in (proposals, make_management("belief", [["Desert Folklore", -1, 1, 3.5]]),
+                     make_management("greatperson", [["Worker", -1, 1, 0]]),
+                     make_management("answer", [["Refuse", -1, 0], ["Accept", -1, 1], ["DoNotAttackUs", -1, 0]])):
+        state, _, features = encoder.encode(decision)
+        assert state.shape == (encoder.state_size,)
+        assert features.shape == (len(decision["options"]), encoder.option_features)
+    assert encoder.encode(proposals)[2][1, 1:34].all()  # nessun numero perso
 
 
 def test_scenario_reaches_the_engine(game, monkeypatch):

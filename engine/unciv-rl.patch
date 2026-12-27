@@ -193,6 +193,207 @@ index 0000000000000000000000000000000000000000..5f572882049948108f195e0b7bf31792
 +    /** Quale acquisto fare con [stat]; restituisce l'indice in [options] (la prima è sempre "non comprare"). */
 +    fun choosePurchase(civInfo: Civilization, stat: Stat, options: List<RlPurchase>, teacher: Int): Int
 +}
+diff --git a/core/src/com/unciv/logic/automation/RlDiplomacy.kt b/core/src/com/unciv/logic/automation/RlDiplomacy.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..a0a49b29c71cebff04833796ff89c0dec61c46bc
+--- /dev/null
++++ b/core/src/com/unciv/logic/automation/RlDiplomacy.kt
+@@ -0,0 +1,195 @@
++package com.unciv.logic.automation
++
++import com.unciv.Constants
++import com.unciv.logic.automation.civilization.DiplomacyAutomation
++import com.unciv.logic.automation.civilization.MotivationToAttackAutomation
++import com.unciv.logic.automation.civilization.TradeAutomation
++import com.unciv.logic.civilization.AlertType
++import com.unciv.logic.civilization.Civilization
++import com.unciv.logic.civilization.PopupAlert
++import com.unciv.logic.civilization.diplomacy.DiplomacyFlags
++import com.unciv.logic.civilization.diplomacy.DiplomacyManager
++import com.unciv.logic.civilization.diplomacy.DiplomaticStatus
++import com.unciv.logic.trade.Trade
++import com.unciv.logic.trade.TradeEvaluation
++import com.unciv.logic.trade.TradeOffer
++import com.unciv.logic.trade.TradeOfferType
++import com.unciv.logic.trade.TradeRequest
++import com.unciv.models.ruleset.unique.UniqueType
++import com.unciv.ui.screens.victoryscreen.RankingType
++
++/**
++ * RL: decisioni di governo: proposte ai rivali, risposte alle loro, voto, credenze, grandi personaggi gratuiti.
++ *
++ * L'automazione propone in molti punti diversi: ognuno passa da [propose]. Con l'agente le sue routine girano a vuoto (nessuna
++ * proposta parte) per sapere cosa farebbe; poi, rivale per rivale, l'agente sceglie tra tutte le proposte legali.
++ */
++object RlDiplomacy {
++    /** Proposta a [civ]; [target]: il terzo contro cui è diretta, se c'è. */
++    private class Proposal(val name: String, val civ: Civilization, val target: Civilization?, val trade: Trade?, val run: () -> Unit) {
++        fun isSame(other: Proposal) = name == other.name && civ == other.civ && target == other.target
++    }
++
++    private const val NOTHING = "Nothing"
++    /** Proposte allo stesso rivale in un turno. */
++    private const val MAX_PROPOSALS = 4
++    private const val HUGE = 100000
++
++    private var collected: ArrayList<Proposal>? = null
++
++    /** L'automazione sta per fare una proposta: la fa, oppure la dichiara soltanto se la si sta interrogando. */
++    fun propose(name: String, civ: Civilization, target: Civilization? = null, run: () -> Unit) {
++        val list = collected
++        if (list == null) run() else list.add(Proposal(name, civ, target, null, run))
++    }
++
++    /** Al posto delle proposte dell'automazione, che sono raccolte eseguendo a vuoto [automation]. */
++    fun negotiate(civ: Civilization, decider: RlDecider, automation: () -> Unit) {
++        val wanted = ArrayList<Proposal>()
++        collected = wanted
++        try { automation() } finally { collected = null }
++        for (rival in rivals(civ)) {
++            val done = ArrayList<Proposal>()
++            repeat(MAX_PROPOSALS) {
++                if (civ.isDefeated() || rival.isDefeated()) return@repeat
++                val legal = legalProposals(civ, rival).filter { option -> done.none { it.isSame(option) } }
++                if (legal.isEmpty()) return@repeat
++                val teacher = legal.indexOfFirst { option -> wanted.any { it.isSame(option) } } + 1
++                val described = listOf(Described(NOTHING, rival)) + legal.map { Described(it.name, rival, it.target, it.trade) }
++                val index = ask("diplo", civ, decider, described, teacher)
++                if (index == 0) {
++                    done.addAll(legal)
++                    return@repeat
++                }
++                done.add(legal[index - 1])
++                legal[index - 1].run()
++            }
++        }
++    }
++
++    private fun rivals(civ: Civilization) = civ.getKnownCivs().filter { it.isMajorCiv() && !it.isDefeated() && it != civ }.toList()
++
++    private fun legalProposals(civ: Civilization, rival: Civilization): List<Proposal> = buildList {
++        val ours = civ.getDiplomacyManager(rival)!!
++        fun pending(offer: String) = DiplomacyAutomation.areWeOfferingTrade(civ, rival, offer)
++        fun offer(name: String, trade: Trade, target: Civilization? = null) =
++            add(Proposal(name, rival, target, trade) { rival.tradeRequests.add(TradeRequest(civ.civID, trade.reverse())) })
++
++        if (ours.canDeclareWar() && civ.cities.isNotEmpty()) {
++            add(Proposal("DeclareWar", rival, null, null) { ours.declareWar() })
++            if (!ours.hasFlag(DiplomacyFlags.WaryOf)) add(Proposal("PrepareWar", rival, null, null) { ours.setFlag(DiplomacyFlags.WaryOf, -1) })
++        }
++        if (ours.diplomaticStatus == DiplomaticStatus.War) {
++            if (DiplomacyAutomation.canOfferPeace(civ, rival)) offer("Peace", DiplomacyAutomation.peaceTrade(civ, rival))
++        } else {
++            if (civ.diplomacyFunctions.canSignDeclarationOfFriendshipWith(rival) && !ours.hasFlag(DiplomacyFlags.DeclinedDeclarationOfFriendship)
++                    && rival.popupAlerts.none { it.type == AlertType.DeclarationOfFriendship && it.value == civ.civID })
++                add(Proposal("Friendship", rival, null, null) { rival.popupAlerts.add(PopupAlert(AlertType.DeclarationOfFriendship, civ.civID)) })
++            if (!ours.hasFlag(DiplomacyFlags.DeclarationOfFriendship) && !ours.hasFlag(DiplomacyFlags.Denunciation))
++                add(Proposal("Denounce", rival, null, null) { ours.denounce() })
++            if (DiplomacyAutomation.canOfferEmbassy(civ, rival)) offer("Embassy", DiplomacyAutomation.embassyTrade(civ, rival))
++            if (DiplomacyAutomation.canOfferOpenBorders(civ, rival)) offer("OpenBorders", DiplomacyAutomation.openBordersTrade(civ))
++            if (DiplomacyAutomation.canOfferResearchAgreement(civ, rival)) offer("ResearchAgreement", DiplomacyAutomation.researchTrade(civ, rival))
++            if (civ.diplomacyFunctions.canSignDefensivePactWith(rival) && !ours.hasFlag(DiplomacyFlags.DeclinedDefensivePact) && !pending(Constants.defensivePact))
++                offer("DefensivePact", DiplomacyAutomation.defensivePactTrade(civ))
++            if (TradeAutomation.canExchangeLuxuries(civ, rival)) {
++                val trades = TradeAutomation.potentialLuxuryTrades(civ, rival)
++                if (trades.isNotEmpty()) add(Proposal("Luxuries", rival, null, trades.first()) {
++                    for (trade in trades) rival.tradeRequests.add(TradeRequest(civ.civID, trade.reverse()))
++                })
++            }
++            if (!ours.hasFlag(DiplomacyFlags.DeclinedJoinWarOffer) && !rival.getDiplomacyManager(civ)!!.hasFlag(DiplomacyFlags.DeclinedJoinWarOffer))
++                for (target in rivals(civ).filter { it != rival && rival.knows(it) && !pending(it.civID) }) {
++                    val weFight = civ.isAtWarWith(target)
++                    val theyFight = rival.isAtWarWith(target)
++                    val weCan = civ.getDiplomacyManager(target)!!.canDeclareWar()
++                    val theyCan = rival.getDiplomacyManager(target)!!.canDeclareWar()
++                    if (weFight && theyCan) offer("AskHelp", DiplomacyAutomation.warTrade(civ, target, us = false, them = true), target)
++                    if (theyFight && weCan) offer("JoinWar", DiplomacyAutomation.warTrade(civ, target, us = true, them = false), target)
++                    if (!weFight && !theyFight && weCan && theyCan) offer("TeamWar", DiplomacyAutomation.warTrade(civ, target, us = true, them = true), target)
++                }
++        }
++    }
++
++    /** Risposta a un'offerta: 0 rifiuta, 1 accetta, 2 controfferta. [counter] = null se non ce n'è una valida. */
++    fun answerTrade(civ: Civilization, decider: RlDecider, other: Civilization, trade: Trade, acceptable: Boolean, counter: Trade?): Int {
++        val value = TradeEvaluation().getTradeAcceptability(trade, civ, other, true)
++        val target = (trade.ourOffers + trade.theirOffers).firstOrNull { it.type == TradeOfferType.WarDeclaration }
++            ?.let { civ.gameInfo.getCivilization(it.name) }
++        val options = arrayListOf(Described("Refuse", other, target, trade, value), Described("Accept", other, target, trade, value))
++        if (counter != null) options.add(Described("Counteroffer", other, target, counter, value))
++        return ask("answer", civ, decider, options, if (acceptable) 1 else if (counter != null) 2 else 0)
++    }
++
++    /** Un rivale pretende qualcosa ([name] = la richiesta) o offre amicizia: accettare? */
++    fun answerRequest(civ: Civilization, decider: RlDecider, other: Civilization, name: String, teacher: Boolean): Boolean =
++        ask("answer", civ, decider, listOf(Described("Refuse", other), Described(name, other)), if (teacher) 1 else 0) == 1
++
++    /** A chi dare il voto per la vittoria diplomatica; null = astenersi. */
++    fun vote(civ: Civilization, decider: RlDecider, teacher: Civilization?): Civilization? {
++        val candidates = rivals(civ)
++        if (candidates.isEmpty()) return teacher
++        val options = listOf(Described(NOTHING, null)) + candidates.map { Described("Vote", it) }
++        return candidates.getOrNull(ask("vote", civ, decider, options, candidates.indexOf(teacher) + 1) - 1)
++    }
++
++    /** Scelta tra [names] (credenze, grandi personaggi, ...), ognuno con i suoi [numbers]; restituisce l'indice. */
++    fun pick(type: String, civ: Civilization, decider: RlDecider, names: List<String>, teacher: Int, numbers: List<Number> = names.map { 0 }): Int =
++        decider.chooseOption(type, civ, null, names.mapIndexed { i, name ->
++            RlOption(name, null, listOf(if (i == teacher) 1 else 0, numbers[i]))
++        }, teacher)
++
++    // region descrizione: stesso numero e ordine in `GovernEncoder` (Python)
++    private class Described(val name: String, val civ: Civilization?, val target: Civilization? = null, val trade: Trade? = null, val value: Int = 0)
++
++    /** Il primo numero dice se è ciò che farebbe l'automazione: un suggerimento che l'agente può non seguire. */
++    private fun ask(type: String, civ: Civilization, decider: RlDecider, options: List<Described>, teacher: Int): Int {
++        val rivalNumbers = HashMap<Civilization, List<Number>>()
++        return decider.chooseOption(type, civ, null, options.mapIndexed { i, option ->
++            RlOption(option.name, null, listOf<Number>(if (i == teacher) 1 else 0, option.value.coerceIn(-HUGE, HUGE)) +
++                describeTrade(option.trade) + describeTarget(civ, option.target) +
++                (option.civ?.let { rivalNumbers.getOrPut(it) { describeRival(civ, it) } } ?: emptyList()))
++        }, teacher)
++    }
++
++    /** Ciò che riceviamo meno ciò che diamo: oro, oro per turno, lussi, risorse strategiche, città; poi noi e loro dichiariamo guerra. */
++    private fun describeTrade(trade: Trade?): List<Number> {
++        if (trade == null) return List(7) { 0 }
++        fun amount(offers: List<TradeOffer>, type: TradeOfferType) = offers.filter { it.type == type }.sumOf { it.amount }
++        fun balance(type: TradeOfferType) = amount(trade.theirOffers, type) - amount(trade.ourOffers, type)
++        fun declares(offers: List<TradeOffer>) = if (offers.any { it.type == TradeOfferType.WarDeclaration }) 1 else 0
++        return listOf(balance(TradeOfferType.Gold), balance(TradeOfferType.Gold_Per_Turn), balance(TradeOfferType.Luxury_Resource),
++            balance(TradeOfferType.Strategic_Resource), balance(TradeOfferType.City), declares(trade.ourOffers), declares(trade.theirOffers))
++    }
++
++    private fun ratio(theirs: Int, ours: Int) = ((theirs + 1f) / (ours + 1f)).coerceIn(0f, 20f)
++
++    /** Forza rispetto alla nostra, distanza, opinione che ne abbiamo. */
++    private fun describeTarget(civ: Civilization, target: Civilization?): List<Number> = if (target == null) List(3) { 0 } else listOf(
++        ratio(target.getStatForRanking(RankingType.Force), civ.getStatForRanking(RankingType.Force)), distance(civ, target),
++        civ.getDiplomacyManager(target)!!.opinionOfOtherCiv())
++
++    private fun describeRival(civ: Civilization, rival: Civilization): List<Number> {
++        val ours: DiplomacyManager = civ.getDiplomacyManager(rival)!!
++        val theirs = ours.otherCivDiplomacy()
++        fun flag(value: Boolean) = if (value) 1 else 0
++        return listOf(
++            ratio(rival.getStatForRanking(RankingType.Score), civ.getStatForRanking(RankingType.Score)),
++            ratio(rival.getStatForRanking(RankingType.Force), civ.getStatForRanking(RankingType.Force)),
++            rival.cities.size - civ.cities.size, rival.tech.techsResearched.size - civ.tech.techsResearched.size, rival.gold,
++            flag(ours.diplomaticStatus == DiplomaticStatus.War), ours.relationshipIgnoreAfraid().ordinal, ours.opinionOfOtherCiv(), theirs.opinionOfOtherCiv(),
++            flag(ours.hasFlag(DiplomacyFlags.DeclarationOfFriendship)), flag(ours.hasFlag(DiplomacyFlags.Denunciation) || theirs.hasFlag(DiplomacyFlags.Denunciation)),
++            flag(ours.hasFlag(DiplomacyFlags.DefensivePact)), flag(ours.hasOpenBorders), flag(ours.hasFlag(DiplomacyFlags.ResearchAgreement)),
++            rival.getCivsAtWarWith().count { it.isMajorCiv() }, distance(civ, rival),
++            MotivationToAttackAutomation.hasAtLeastMotivationToAttack(civ, rival, 0f),
++            if (ours.hasFlag(DiplomacyFlags.WaryOf)) -ours.getFlag(DiplomacyFlags.WaryOf) else 0, ours.turnsToPeaceTreaty(),
++            civ.gold, civ.getHappiness(), civ.units.getCivUnits().count { it.isMilitary() })
++    }
++
++    /** Distanza tra le città più vicine; -1 se non ne abbiamo ancora scoperta nessuna. */
++    private fun distance(civ: Civilization, rival: Civilization): Int {
++        val known = rival.cities.map { it.getCenterTile() }.filter { it.isExplored(civ) }
++        return known.minOfOrNull { tile -> civ.cities.minOfOrNull { it.getCenterTile().aerialDistanceTo(tile) } ?: -1 } ?: -1
++    }
++    // endregion
++}
 diff --git a/core/src/com/unciv/logic/automation/RlPurchases.kt b/core/src/com/unciv/logic/automation/RlPurchases.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..8ac8e779a4eb5b9be26a9ec206c181da9fabbba0
@@ -670,20 +871,497 @@ index 4feea8401bc7153ab9a5cb5390a0b47bc8331bb5..4e5a609f0d713441caed904daa07f656
  
          buildingStats.food *= 3
  
+diff --git a/core/src/com/unciv/logic/automation/civilization/DeclareWarTargetAutomation.kt b/core/src/com/unciv/logic/automation/civilization/DeclareWarTargetAutomation.kt
+index 0a06b3c692e59aa7a37b75efbfa0267341f37aac..db1a33fc5e452a16d77dd1aaabd5e680eb3ccb5f 100644
+--- a/core/src/com/unciv/logic/automation/civilization/DeclareWarTargetAutomation.kt
++++ b/core/src/com/unciv/logic/automation/civilization/DeclareWarTargetAutomation.kt
+@@ -1,12 +1,10 @@
+ package com.unciv.logic.automation.civilization
+ 
++import com.unciv.logic.automation.RlDiplomacy
+ import com.unciv.logic.civilization.Civilization
+ import com.unciv.logic.civilization.diplomacy.DiplomacyFlags
+ import com.unciv.logic.civilization.diplomacy.RelationshipLevel
+-import com.unciv.logic.trade.TradeLogic
+-import com.unciv.logic.trade.TradeOffer
+ import com.unciv.logic.trade.TradeRequest
+-import com.unciv.logic.trade.TradeOfferType
+ import com.unciv.ui.screens.victoryscreen.RankingType
+ 
+ object DeclareWarTargetAutomation {
+@@ -59,11 +57,9 @@ object DeclareWarTargetAutomation {
+             if (DeclareWarPlanEvaluator.evaluateTeamWarPlan(civInfo, target, thirdCiv, motivation) <= 0) continue
+ 
+             // Send them an offer
+-            val tradeLogic = TradeLogic(civInfo, thirdCiv)
+-            tradeLogic.currentTrade.ourOffers.add(TradeOffer(target.civID, TradeOfferType.WarDeclaration, speed = civInfo.gameInfo.speed))
+-            tradeLogic.currentTrade.theirOffers.add(TradeOffer(target.civID, TradeOfferType.WarDeclaration, speed = civInfo.gameInfo.speed))
+-
+-            thirdCiv.tradeRequests.add(TradeRequest(civInfo.civID, tradeLogic.currentTrade.reverse()))
++            RlDiplomacy.propose("TeamWar", thirdCiv, target) {
++                thirdCiv.tradeRequests.add(TradeRequest(civInfo.civID, DiplomacyAutomation.warTrade(civInfo, target, us = true, them = true).reverse()))
++            }
+ 
+             return true
+         }
+@@ -88,10 +84,10 @@ object DeclareWarTargetAutomation {
+             if (DeclareWarPlanEvaluator.evaluateJoinWarPlan(civInfo, target, thirdCiv, motivation) <= 0) continue
+ 
+             // Send them an offer
+-            val tradeLogic = TradeLogic(civInfo, thirdCiv)
+-            tradeLogic.currentTrade.ourOffers.add(TradeOffer(target.civID, TradeOfferType.WarDeclaration, speed = civInfo.gameInfo.speed))
+             // TODO: Maybe add in payment requests in some situations
+-            thirdCiv.tradeRequests.add(TradeRequest(civInfo.civID, tradeLogic.currentTrade.reverse()))
++            RlDiplomacy.propose("JoinWar", thirdCiv, target) {
++                thirdCiv.tradeRequests.add(TradeRequest(civInfo.civID, DiplomacyAutomation.warTrade(civInfo, target, us = true, them = false).reverse()))
++            }
+ 
+             return true
+         }
+@@ -104,7 +100,7 @@ object DeclareWarTargetAutomation {
+      */
+     private fun declareWar(civInfo: Civilization, target: Civilization, motivation: Float): Boolean {
+         if (DeclareWarPlanEvaluator.evaluateDeclareWarPlan(civInfo, target, motivation) > 0) {
+-            civInfo.getDiplomacyManager(target)!!.declareWar()
++            RlDiplomacy.propose("DeclareWar", target) { civInfo.getDiplomacyManager(target)!!.declareWar() }
+             return true
+         }
+         return false
+@@ -118,7 +114,7 @@ object DeclareWarTargetAutomation {
+         // This will very likely change in the future and we will want to build upon it
+         val diploManager = civInfo.getDiplomacyManager(target)!!
+         if (DeclareWarPlanEvaluator.evaluateStartPreparingWarPlan(civInfo, target, motivation) > 0) {
+-            diploManager.setFlag(DiplomacyFlags.WaryOf, -1)
++            RlDiplomacy.propose("PrepareWar", target) { diploManager.setFlag(DiplomacyFlags.WaryOf, -1) }
+             return true
+         }
+         return false
+diff --git a/core/src/com/unciv/logic/automation/civilization/DiplomacyAutomation.kt b/core/src/com/unciv/logic/automation/civilization/DiplomacyAutomation.kt
+index 020ebfc1e5d7bb4fab5ec4563e86a9750f398a3f..977c5f86e261bd14c4baa52df2ccbf99159189f6 100644
+--- a/core/src/com/unciv/logic/automation/civilization/DiplomacyAutomation.kt
++++ b/core/src/com/unciv/logic/automation/civilization/DiplomacyAutomation.kt
+@@ -2,6 +2,7 @@ package com.unciv.logic.automation.civilization
+ 
+ import com.unciv.Constants
+ import com.unciv.logic.automation.Automation
++import com.unciv.logic.automation.RlDiplomacy
+ import com.unciv.logic.automation.ThreatLevel
+ import com.unciv.logic.automation.civilization.MotivationToAttackAutomation.hasAtLeastMotivationToAttack
+ import com.unciv.logic.civilization.AlertType
+@@ -12,6 +13,7 @@ import com.unciv.logic.civilization.diplomacy.DiplomacyManager
+ import com.unciv.logic.civilization.diplomacy.DiplomaticModifiers
+ import com.unciv.logic.civilization.diplomacy.DiplomaticStatus
+ import com.unciv.logic.civilization.diplomacy.RelationshipLevel
++import com.unciv.logic.trade.Trade
+ import com.unciv.logic.trade.TradeEvaluation
+ import com.unciv.logic.trade.TradeLogic
+ import com.unciv.logic.trade.TradeOffer
+@@ -42,7 +44,7 @@ object DiplomacyAutomation {
+             if ((1..10).random(getRandom(civInfo, otherCiv, "declaration of friendship"))
+                 <= 2 * civInfo.getPersonality().scaledFocus(PersonalityValue.Diplomacy) 
+                 && wantsToSignDeclarationOfFrienship(civInfo, otherCiv)) {
+-                otherCiv.popupAlerts.add(PopupAlert(AlertType.DeclarationOfFriendship, civInfo.civID))
++                RlDiplomacy.propose("Friendship", otherCiv) { otherCiv.popupAlerts.add(PopupAlert(AlertType.DeclarationOfFriendship, civInfo.civID)) }
+             }
+         }
+     }
+@@ -129,37 +131,15 @@ object DiplomacyAutomation {
+      */
+     internal fun offerToEstablishEmbassy(civInfo: Civilization) {
+         if (civInfo.getCapital() == null) return
+-        val civsThatWeCanEstablishEmbassyWith = civInfo.getKnownCivs().filter {
+-            civInfo.diplomacyFunctions.canEstablishEmbassyWith(it)
+-            && !civInfo.getDiplomacyManager(it)!!.hasFlag(DiplomacyFlags.DeclinedEmbassy)
+-            && !areWeOfferingTrade(civInfo, it, Constants.acceptEmbassy)
+-        }.sortedByDescending { it.getDiplomacyManager(civInfo)!!.relationshipLevel() }
++        val civsThatWeCanEstablishEmbassyWith = civInfo.getKnownCivs().filter { canOfferEmbassy(civInfo, it) }.sortedByDescending { it.getDiplomacyManager(civInfo)!!.relationshipLevel() }
+ 
+         for (otherCiv in civsThatWeCanEstablishEmbassyWith) {
+             val rng = civInfo.getDiplomacyManager(otherCiv)!!.state.stateBasedRandom("DiplomacyAutomation.offerToEstablishEmbassy")
+             // Default setting is 3
+             if ((1..10).random(getRandom(civInfo, otherCiv, "embassy")) < 7) continue
+             if (wantsToAcceptEmbassy(civInfo, otherCiv)) {
+-                val tradeLogic = TradeLogic(civInfo, otherCiv)
+-                val embassyOffer = TradeOffer(Constants.acceptEmbassy, TradeOfferType.Embassy, speed = civInfo.gameInfo.speed)
+-                tradeLogic.currentTrade.theirOffers.add(embassyOffer)
+-
+-                // If possible offer mutual embassies (Civ V behavior) so we don't waste gold
+-                if (otherCiv.diplomacyFunctions.canEstablishEmbassyWith(civInfo)) {
+-                    tradeLogic.currentTrade.ourOffers.add(embassyOffer)
+-                }
+-                else { // Otherwise offer GPT (prefered) or flat gold for embassy in their capital
+-                    val embassyValue = TradeEvaluation().evaluateBuyCostWithInflation(embassyOffer, civInfo, otherCiv, tradeLogic.currentTrade)
+-                    val embassyGptValue = embassyValue / civInfo.gameInfo.speed.dealDuration
+-                    val ourGpt = civInfo.stats.statsForNextTurn.gold.toInt()
+-                    if (embassyGptValue in 1..ourGpt)
+-                        tradeLogic.currentTrade.ourOffers.add(TradeOffer(Constants.goldPerTurn, TradeOfferType.Gold_Per_Turn, embassyGptValue, civInfo.gameInfo.speed))
+-                    else if (civInfo.gold >= embassyValue && ourGpt >= 0)
+-                        tradeLogic.currentTrade.ourOffers.add(TradeOffer(Constants.flatGold, TradeOfferType.Gold, embassyValue, civInfo.gameInfo.speed))
+-                    // else let them make counter offer
+-                }
+-                
+-                otherCiv.tradeRequests.add(TradeRequest(civInfo.civID, tradeLogic.currentTrade.reverse()))
++                val trade = embassyTrade(civInfo, otherCiv)
++                RlDiplomacy.propose("Embassy", otherCiv) { otherCiv.tradeRequests.add(TradeRequest(civInfo.civID, trade.reverse())) }
+             }
+             else {
+                 // Remember this for a few turns to save computation power
+@@ -172,15 +152,7 @@ object DiplomacyAutomation {
+         if (!civInfo.hasUnique(UniqueType.EnablesOpenBorders)) return
+ 
+         val civsThatWeCanOpenBordersWith = civInfo.getKnownCivs().filter {
+-            val ourDiploManager = civInfo.getDiplomacyManager(it)!!
+-            it.isMajorCiv()
+-                && !civInfo.isAtWarWith(it) 
+-                && it.hasUnique(UniqueType.EnablesOpenBorders)
+-                && !ourDiploManager.hasOpenBorders
+-                && !ourDiploManager.otherCivDiplomacy().hasOpenBorders
+-                && civInfo.diplomacyFunctions.hasMutualEmbassyWith(it)
+-                && !ourDiploManager.hasFlag(DiplomacyFlags.DeclinedOpenBorders)
+-                && !areWeOfferingTrade(civInfo, it, Constants.openBorders)
++            canOfferOpenBorders(civInfo, it)
+         }.sortedByDescending { it.getDiplomacyManager(civInfo)!!.relationshipLevel() }
+ 
+         for (otherCiv in civsThatWeCanOpenBordersWith) {
+@@ -188,11 +160,7 @@ object DiplomacyAutomation {
+             // Default setting is 3
+             if ((1..10).random(getRandom(civInfo, otherCiv, "open borders")) < 7) continue
+             if (wantsToOpenBorders(civInfo, otherCiv)) {
+-                val tradeLogic = TradeLogic(civInfo, otherCiv)
+-                tradeLogic.currentTrade.ourOffers.add(TradeOffer(Constants.openBorders, TradeOfferType.Agreement, speed = civInfo.gameInfo.speed))
+-                tradeLogic.currentTrade.theirOffers.add(TradeOffer(Constants.openBorders, TradeOfferType.Agreement, speed = civInfo.gameInfo.speed))
+-
+-                otherCiv.tradeRequests.add(TradeRequest(civInfo.civID, tradeLogic.currentTrade.reverse()))
++                RlDiplomacy.propose("OpenBorders", otherCiv) { otherCiv.tradeRequests.add(TradeRequest(civInfo.civID, openBordersTrade(civInfo).reverse())) }
+             } else {
+                 // Remember this for a few turns to save computation power
+                 civInfo.getDiplomacyManager(otherCiv)!!.setFlag(DiplomacyFlags.DeclinedOpenBorders, 5)
+@@ -249,9 +217,7 @@ object DiplomacyAutomation {
+         if (!civInfo.diplomacyFunctions.canSignResearchAgreement()) return // don't waste your time
+         
+         val civsThatWeCanSignResearchAgreementWith = civInfo.getKnownCivs().filter {
+-            civInfo.diplomacyFunctions.canSignResearchAgreementWith(it)
+-                && !civInfo.getDiplomacyManager(it)!!.hasFlag(DiplomacyFlags.DeclinedResearchAgreement)
+-                && !areWeOfferingTrade(civInfo, it, Constants.researchAgreement)
++            canOfferResearchAgreement(civInfo, it)
+         }.sortedByDescending { it.stats.statsForNextTurn.science }
+ 
+         for (otherCiv in civsThatWeCanSignResearchAgreementWith) {
+@@ -259,13 +225,7 @@ object DiplomacyAutomation {
+             // Default setting is 5, this will be changed according to different civ.
+             if ((1..10).random(getRandom(civInfo, otherCiv, "research agreement"))
+                 <= 5 * civInfo.getPersonality().scaledFocus(PersonalityValue.Science)) continue
+-            val tradeLogic = TradeLogic(civInfo, otherCiv)
+-            val cost = civInfo.diplomacyFunctions.getResearchAgreementCost(otherCiv)
+-            val tradeOffer = TradeOffer(Constants.researchAgreement, TradeOfferType.Treaty, cost, civInfo.gameInfo.speed)
+-
+-            tradeLogic.currentTrade.ourOffers.add(tradeOffer)
+-            tradeLogic.currentTrade.theirOffers.add(tradeOffer)
+-            otherCiv.tradeRequests.add(TradeRequest(civInfo.civID, tradeLogic.currentTrade.reverse()))
++            RlDiplomacy.propose("ResearchAgreement", otherCiv) { otherCiv.tradeRequests.add(TradeRequest(civInfo.civID, researchTrade(civInfo, otherCiv).reverse())) }
+         }
+     }
+ 
+@@ -287,12 +247,7 @@ object DiplomacyAutomation {
+                 <= 7 * civInfo.getPersonality().inverseScaledFocus(PersonalityValue.Loyal)) continue
+             if (wantsToSignDefensivePact(civInfo, otherCiv)) {
+                 //todo: Add more in depth evaluation here
+-                val tradeLogic = TradeLogic(civInfo, otherCiv)
+-                val tradeOffer = TradeOffer(Constants.defensivePact, TradeOfferType.Treaty, speed = civInfo.gameInfo.speed)
+-
+-                tradeLogic.currentTrade.ourOffers.add(tradeOffer)
+-                tradeLogic.currentTrade.theirOffers.add(tradeOffer)
+-                otherCiv.tradeRequests.add(TradeRequest(civInfo.civID, tradeLogic.currentTrade.reverse()))
++                RlDiplomacy.propose("DefensivePact", otherCiv) { otherCiv.tradeRequests.add(TradeRequest(civInfo.civID, defensivePactTrade(civInfo).reverse())) }
+             } else {
+                 // Remember this for a few turns to save computation power
+                 civInfo.getDiplomacyManager(otherCiv)!!.setFlag(DiplomacyFlags.DeclinedDefensivePact, 5)
+@@ -395,15 +350,7 @@ object DiplomacyAutomation {
+         val enemiesCiv = civInfo.diplomacy.asSequence()
+             .filter { it.value.diplomaticStatus == DiplomaticStatus.War }
+             .map { it.value.otherCiv }
+-            .filterNot {
+-                it == civInfo || it.isBarbarian || it.cities.isEmpty()
+-                        || it.getDiplomacyManager(civInfo)!!.hasFlag(DiplomacyFlags.DeclaredWar)
+-                        || civInfo.getDiplomacyManager(it)!!.hasFlag(DiplomacyFlags.DeclaredWar)
+-            }.filter { !civInfo.getDiplomacyManager(it)!!.hasFlag(DiplomacyFlags.DeclinedPeace) }
+-            // Don't allow AIs to offer peace to city states allied with their enemies
+-            .filterNot { it.isCityState && it.allyCiv != null && civInfo.isAtWarWith(it.allyCiv!!) }
+-            // ignore civs that we have already offered peace this turn as a counteroffer to another civ's peace offer
+-            .filter { it.tradeRequests.none { tradeRequest -> tradeRequest.requestingCiv == civInfo.civID && tradeRequest.trade.isPeaceTreaty() } }
++            .filter { canOfferPeace(civInfo, it) }
+             .toList()
+ 
+         for (enemy in enemiesCiv) {
+@@ -420,34 +367,8 @@ object DiplomacyAutomation {
+                 if (Random(randomSeed).nextInt(100) > 80) continue
+             }
+ 
+-            // pay for peace
+-            val tradeLogic = TradeLogic(civInfo, enemy)
+-            val tradeOffer = TradeOffer(Constants.peaceTreaty, TradeOfferType.Treaty, speed = civInfo.gameInfo.speed)
+-
+-            tradeLogic.currentTrade.ourOffers.add(tradeOffer)
+-            tradeLogic.currentTrade.theirOffers.add(tradeOffer)
+-
+-            if (enemy.isMajorCiv()) {
+-                var moneyWeNeedToPay = -TradeEvaluation().evaluatePeaceCostForThem(civInfo, enemy)
+-
+-                if (civInfo.gold > 0 && moneyWeNeedToPay > 0) {
+-                    if (moneyWeNeedToPay > civInfo.gold) {
+-                        moneyWeNeedToPay = civInfo.gold  // As much as possible
+-                    }
+-                    tradeLogic.currentTrade.ourOffers.add(
+-                        TradeOffer("Gold", TradeOfferType.Gold, moneyWeNeedToPay, civInfo.gameInfo.speed)
+-                    )
+-                } else if (moneyWeNeedToPay < -100) {
+-                    val moneyTheyNeedToPay = abs(moneyWeNeedToPay).coerceAtMost(enemy.gold)
+-                    if (moneyTheyNeedToPay > 0) {
+-                        tradeLogic.currentTrade.theirOffers.add(
+-                            TradeOffer("Gold", TradeOfferType.Gold, moneyTheyNeedToPay, civInfo.gameInfo.speed)
+-                        )
+-                    }
+-                }
+-            }
+-
+-            enemy.tradeRequests.add(TradeRequest(civInfo.civID, tradeLogic.currentTrade.reverse()))
++            val trade = peaceTrade(civInfo, enemy)
++            RlDiplomacy.propose("Peace", enemy) { enemy.tradeRequests.add(TradeRequest(civInfo.civID, trade.reverse())) }
+         }
+     }
+ 
+@@ -466,15 +387,15 @@ object DiplomacyAutomation {
+             val civToAsk = potentialAllies.firstOrNull { 
+                 DeclareWarPlanEvaluator.evaluateJoinOurWarPlan(civInfo, enemyCiv, it, null) > 0 } ?: continue
+ 
+-            val tradeLogic = TradeLogic(civInfo, civToAsk)
+             // TODO: add gold offer here
+-            tradeLogic.currentTrade.theirOffers.add(TradeOffer(enemyCiv.civID, TradeOfferType.WarDeclaration, speed = civInfo.gameInfo.speed))
+-            civToAsk.tradeRequests.add(TradeRequest(civInfo.civID, tradeLogic.currentTrade.reverse()))
++            RlDiplomacy.propose("AskHelp", civToAsk, enemyCiv) {
++                civToAsk.tradeRequests.add(TradeRequest(civInfo.civID, warTrade(civInfo, enemyCiv, us = false, them = true).reverse()))
++            }
+         }
+     }
+ 
+     @Readonly
+-    private fun areWeOfferingTrade(civInfo: Civilization, otherCiv: Civilization, offerName: String): Boolean {
++    internal fun areWeOfferingTrade(civInfo: Civilization, otherCiv: Civilization, offerName: String): Boolean {
+         return otherCiv.tradeRequests.filter { request -> request.requestingCiv == civInfo.civID }
+             .any { trade -> trade.trade.ourOffers.any { offer -> offer.name == offerName }
+                     || trade.trade.theirOffers.any { offer -> offer.name == offerName } }
+@@ -621,9 +542,100 @@ object DiplomacyAutomation {
+             val opinionChange = relationship.smoothedOpinionDelta()
+             // denounce if opinion dropped too quickly
+             if (opinionChange <= requiredOpinionChange(relationship, numberOfActiveDenouncements)) {
+-                relationship.denounce()
++                RlDiplomacy.propose("Denounce", relationship.otherCiv) { relationship.denounce() }
+                 numberOfActiveDenouncements++
+             }
+         }
+     }
++
++    // region RL: condizioni e contenuto delle proposte, comuni all'automazione e all'agente (vedi RlDiplomacy)
++    @Readonly
++    internal fun canOfferEmbassy(civInfo: Civilization, otherCiv: Civilization) = civInfo.getCapital() != null
++        && civInfo.diplomacyFunctions.canEstablishEmbassyWith(otherCiv)
++        && !civInfo.getDiplomacyManager(otherCiv)!!.hasFlag(DiplomacyFlags.DeclinedEmbassy)
++        && !areWeOfferingTrade(civInfo, otherCiv, Constants.acceptEmbassy)
++
++    @Readonly
++    internal fun canOfferOpenBorders(civInfo: Civilization, otherCiv: Civilization): Boolean {
++        val ourDiploManager = civInfo.getDiplomacyManager(otherCiv)!!
++        return otherCiv.isMajorCiv()
++            && civInfo.hasUnique(UniqueType.EnablesOpenBorders)
++            && !civInfo.isAtWarWith(otherCiv)
++            && otherCiv.hasUnique(UniqueType.EnablesOpenBorders)
++            && !ourDiploManager.hasOpenBorders
++            && !ourDiploManager.otherCivDiplomacy().hasOpenBorders
++            && civInfo.diplomacyFunctions.hasMutualEmbassyWith(otherCiv)
++            && !ourDiploManager.hasFlag(DiplomacyFlags.DeclinedOpenBorders)
++            && !areWeOfferingTrade(civInfo, otherCiv, Constants.openBorders)
++    }
++
++    @Readonly
++    internal fun canOfferResearchAgreement(civInfo: Civilization, otherCiv: Civilization) =
++        civInfo.diplomacyFunctions.canSignResearchAgreementWith(otherCiv)
++            && !civInfo.getDiplomacyManager(otherCiv)!!.hasFlag(DiplomacyFlags.DeclinedResearchAgreement)
++            && !areWeOfferingTrade(civInfo, otherCiv, Constants.researchAgreement)
++
++    @Readonly
++    internal fun canOfferPeace(civInfo: Civilization, enemy: Civilization) =
++        !(enemy == civInfo || enemy.isBarbarian || enemy.cities.isEmpty()
++            || enemy.getDiplomacyManager(civInfo)!!.hasFlag(DiplomacyFlags.DeclaredWar)
++            || civInfo.getDiplomacyManager(enemy)!!.hasFlag(DiplomacyFlags.DeclaredWar))
++        && !civInfo.getDiplomacyManager(enemy)!!.hasFlag(DiplomacyFlags.DeclinedPeace)
++        // Don't allow AIs to offer peace to city states allied with their enemies
++        && !(enemy.isCityState && enemy.allyCiv != null && civInfo.isAtWarWith(enemy.allyCiv!!))
++        // ignore civs that we have already offered peace this turn as a counteroffer to another civ's peace offer
++        && enemy.tradeRequests.none { it.requestingCiv == civInfo.civID && it.trade.isPeaceTreaty() }
++
++    private fun mutual(offer: TradeOffer) = Trade().apply { ourOffers.add(offer); theirOffers.add(offer) }
++
++    internal fun openBordersTrade(civInfo: Civilization) =
++        mutual(TradeOffer(Constants.openBorders, TradeOfferType.Agreement, speed = civInfo.gameInfo.speed))
++
++    internal fun researchTrade(civInfo: Civilization, otherCiv: Civilization) = mutual(TradeOffer(Constants.researchAgreement, TradeOfferType.Treaty,
++        civInfo.diplomacyFunctions.getResearchAgreementCost(otherCiv), civInfo.gameInfo.speed))
++
++    internal fun defensivePactTrade(civInfo: Civilization) =
++        mutual(TradeOffer(Constants.defensivePact, TradeOfferType.Treaty, speed = civInfo.gameInfo.speed))
++
++    /** [us], [them]: chi si impegna a dichiarare guerra a [target]. */
++    internal fun warTrade(civInfo: Civilization, target: Civilization, us: Boolean, them: Boolean) = Trade().apply {
++        val offer = TradeOffer(target.civID, TradeOfferType.WarDeclaration, speed = civInfo.gameInfo.speed)
++        if (us) ourOffers.add(offer)
++        if (them) theirOffers.add(offer)
++    }
++
++    internal fun embassyTrade(civInfo: Civilization, otherCiv: Civilization): Trade {
++        val trade = Trade()
++        val embassyOffer = TradeOffer(Constants.acceptEmbassy, TradeOfferType.Embassy, speed = civInfo.gameInfo.speed)
++        trade.theirOffers.add(embassyOffer)
++
++        // If possible offer mutual embassies (Civ V behavior) so we don't waste gold
++        if (otherCiv.diplomacyFunctions.canEstablishEmbassyWith(civInfo)) trade.ourOffers.add(embassyOffer)
++        else { // Otherwise offer GPT (prefered) or flat gold for embassy in their capital
++            val embassyValue = TradeEvaluation().evaluateBuyCostWithInflation(embassyOffer, civInfo, otherCiv, trade)
++            val embassyGptValue = embassyValue / civInfo.gameInfo.speed.dealDuration
++            val ourGpt = civInfo.stats.statsForNextTurn.gold.toInt()
++            if (embassyGptValue in 1..ourGpt)
++                trade.ourOffers.add(TradeOffer(Constants.goldPerTurn, TradeOfferType.Gold_Per_Turn, embassyGptValue, civInfo.gameInfo.speed))
++            else if (civInfo.gold >= embassyValue && ourGpt >= 0)
++                trade.ourOffers.add(TradeOffer(Constants.flatGold, TradeOfferType.Gold, embassyValue, civInfo.gameInfo.speed))
++            // else let them make counter offer
++        }
++        return trade
++    }
++
++    /** Pace, con l'oro che chi è più debole paga per averla. */
++    internal fun peaceTrade(civInfo: Civilization, enemy: Civilization): Trade {
++        val trade = mutual(TradeOffer(Constants.peaceTreaty, TradeOfferType.Treaty, speed = civInfo.gameInfo.speed))
++        if (!enemy.isMajorCiv()) return trade
++        val moneyWeNeedToPay = -TradeEvaluation().evaluatePeaceCostForThem(civInfo, enemy)
++        if (civInfo.gold > 0 && moneyWeNeedToPay > 0)
++            trade.ourOffers.add(TradeOffer("Gold", TradeOfferType.Gold, moneyWeNeedToPay.coerceAtMost(civInfo.gold), civInfo.gameInfo.speed))
++        else if (moneyWeNeedToPay < -100) {
++            val moneyTheyNeedToPay = abs(moneyWeNeedToPay).coerceAtMost(enemy.gold)
++            if (moneyTheyNeedToPay > 0) trade.theirOffers.add(TradeOffer("Gold", TradeOfferType.Gold, moneyTheyNeedToPay, civInfo.gameInfo.speed))
++        }
++        return trade
++    }
++    // endregion
+ }
 diff --git a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
-index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e73088fed3626e5d7b109866dde40abb8e785c60 100644
+index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc38747b0d3 100644
 --- a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
-@@ -2,6 +2,8 @@ package com.unciv.logic.automation.civilization
+@@ -2,6 +2,9 @@ package com.unciv.logic.automation.civilization
  
  import com.unciv.UncivGame
  import com.unciv.logic.automation.Automation
 +import com.unciv.logic.automation.RlCities
++import com.unciv.logic.automation.RlDiplomacy
 +import com.unciv.logic.automation.RlUnits
  import com.unciv.logic.automation.ThreatLevel
  import com.unciv.logic.automation.Timers.Companion.timeThis
  import com.unciv.logic.automation.unit.CivilianUnitAutomation
-@@ -258,7 +260,8 @@ object NextTurnAutomation {
+@@ -42,28 +45,26 @@ object NextTurnAutomation {
+         if (civInfo.isBarbarian) return BarbarianAutomation(civInfo).automate()
+         if (civInfo.isSpectator()) return // When there's a spectator in multiplayer games, it's processed automatically, but shouldn't be able to actually do anything
+ 
++        // RL: fuori dal proprio turno la nostra civiltà risulta umana e i grandi personaggi gratuiti restano in attesa di una scelta
++        if (civInfo.rlDecider != null) repeat(civInfo.greatPeople.freeGreatPeople) { chooseGreatPerson(civInfo) }
+         respondToPopupAlerts(civInfo)
+         TradeAutomation.respondToTradeRequests(civInfo, tradeAndChangeState)
++        val negotiator = civInfo.rlDecider?.takeIf { it.handles("diplo") && tradeAndChangeState && civInfo.isMajorCiv() }
++        if (negotiator != null) RlDiplomacy.negotiate(civInfo, negotiator) {
++            if (!civInfo.gameInfo.ruleset.modOptions.hasUnique(UniqueType.DiplomaticRelationshipsCannotChange)) proposeRelationships(civInfo)
++            proposeAgreements(civInfo)
++        }
+ 
+         if (tradeAndChangeState && civInfo.isMajorCiv()) {
+-            if (!civInfo.gameInfo.ruleset.modOptions.hasUnique(UniqueType.DiplomaticRelationshipsCannotChange)) {
+-                DiplomacyAutomation.declareWar(civInfo)
+-                DiplomacyAutomation.offerPeaceTreaty(civInfo)
+-                DiplomacyAutomation.askForHelp(civInfo)
+-                DiplomacyAutomation.offerDeclarationOfFriendship(civInfo)
+-            }
++            if (negotiator == null && !civInfo.gameInfo.ruleset.modOptions.hasUnique(UniqueType.DiplomaticRelationshipsCannotChange))
++                proposeRelationships(civInfo)
+             if (civInfo.gameInfo.isReligionEnabled()) {
+                 ReligionAutomation.spendFaithOnReligion(civInfo)
+             }
+ 
+-            DiplomacyAutomation.denounce(civInfo)
+-            DiplomacyAutomation.offerToEstablishEmbassy(civInfo)
+-            DiplomacyAutomation.offerOpenBorders(civInfo)
+-            DiplomacyAutomation.offerResearchAgreement(civInfo)
+-            DiplomacyAutomation.offerDefensivePact(civInfo)
++            if (negotiator == null) proposeAgreements(civInfo)
+             DiplomacyAutomation.checkMilitaryPresenceNearBorder(civInfo)
+-            TradeAutomation.exchangeLuxuries(civInfo)
+-            
++
+             issueRequests(civInfo)
+             adoptPolicy(civInfo)  // todo can take a second - why?
+             freeUpSpaceResources(civInfo)
+@@ -98,6 +99,22 @@ object NextTurnAutomation {
+         tryVoteForDiplomaticVictory(civInfo)
+     }
+ 
++    private fun proposeRelationships(civInfo: Civilization) {
++        DiplomacyAutomation.declareWar(civInfo)
++        DiplomacyAutomation.offerPeaceTreaty(civInfo)
++        DiplomacyAutomation.askForHelp(civInfo)
++        DiplomacyAutomation.offerDeclarationOfFriendship(civInfo)
++    }
++
++    private fun proposeAgreements(civInfo: Civilization) {
++        DiplomacyAutomation.denounce(civInfo)
++        DiplomacyAutomation.offerToEstablishEmbassy(civInfo)
++        DiplomacyAutomation.offerOpenBorders(civInfo)
++        DiplomacyAutomation.offerResearchAgreement(civInfo)
++        DiplomacyAutomation.offerDefensivePact(civInfo)
++        TradeAutomation.exchangeLuxuries(civInfo)
++    }
++
+     fun automateGoldToSciencePercentage(civInfo: Civilization) {
+         // Don't let the AI run blindly with the default convert-gold-to-science ratio if that option is enabled
+         val estimatedIncome = civInfo.stats.statsForNextTurn.gold.toInt()
+@@ -114,6 +131,7 @@ object NextTurnAutomation {
+     }
+     
+     private fun respondToPopupAlerts(civInfo: Civilization) {
++        val decider = civInfo.rlDecider?.takeIf { it.handles("answer") }
+         for (popupAlert in civInfo.popupAlerts.toList()) { // toList because this can trigger other things that give alerts, like Golden Age
+             
+             
+@@ -122,8 +140,9 @@ object NextTurnAutomation {
+                     val demandingCiv = civInfo.gameInfo.getCivilization(popupAlert.value)
+                     if (demandingCiv.isDefeated()) break // ignore demand from dead civ. break since we're in an inner for loop
+                     val diploManager = civInfo.getDiplomacyManager(demandingCiv)!!
+-                    if (Automation.threatAssessment(civInfo, demandingCiv) >= ThreatLevel.High
+-                        || diploManager.isRelationshipLevelGT(RelationshipLevel.Ally))
++                    val agrees = Automation.threatAssessment(civInfo, demandingCiv) >= ThreatLevel.High
++                        || diploManager.isRelationshipLevelGT(RelationshipLevel.Ally)
++                    if (decider?.let { RlDiplomacy.answerRequest(civInfo, it, demandingCiv, demand.name, agrees) } ?: agrees)
+                         diploManager.agreeToDemand(demand)
+                     else diploManager.refuseDemand(demand)
+                 }
+@@ -133,8 +152,9 @@ object NextTurnAutomation {
+                 val requestingCiv = civInfo.gameInfo.getCivilization(popupAlert.value)
+                 if (requestingCiv.isDefeated()) continue // ignore DOF from dead civ
+                 val diploManager = civInfo.getDiplomacyManager(requestingCiv)!!
+-                if (civInfo.diplomacyFunctions.canSignDeclarationOfFriendshipWith(requestingCiv)
+-                    && DiplomacyAutomation.wantsToSignDeclarationOfFrienship(civInfo,requestingCiv)) {
++                val possible = civInfo.diplomacyFunctions.canSignDeclarationOfFriendshipWith(requestingCiv)
++                val wanted = possible && DiplomacyAutomation.wantsToSignDeclarationOfFrienship(civInfo, requestingCiv)
++                if (if (decider == null || !possible) wanted else RlDiplomacy.answerRequest(civInfo, decider, requestingCiv, "Friendship", wanted)) {
+                     diploManager.signDeclarationOfFriendship()
+                     requestingCiv.addNotification("We have signed a Declaration of Friendship with [${civInfo.civName}]!", NotificationCategory.Diplomacy, NotificationIcon.Diplomacy, civInfo.civName)
+                 } else  {
+@@ -258,7 +278,8 @@ object NextTurnAutomation {
                  it.any { it.getWeightForAiDecision(stateForConditionals) > 0 }
              } ?: costs.last()
              val chosenTech = mostExpensiveTechs.randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
@@ -693,7 +1371,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e73088fed3626e5d7b109866dde40abb
          }
          if (civInfo.tech.techsToResearch.isEmpty()) {
              val costs = getGroupedResearchableTechs()
-@@ -277,7 +280,8 @@ object NextTurnAutomation {
+@@ -277,7 +298,8 @@ object NextTurnAutomation {
                      (cheapestTechs + techsAdvanced).randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
                  }
  
@@ -703,7 +1381,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e73088fed3626e5d7b109866dde40abb
          }
      }
  
-@@ -341,7 +345,11 @@ object NextTurnAutomation {
+@@ -341,7 +363,11 @@ object NextTurnAutomation {
                  else targetBranch.policies.filter { civInfo.policies.isAdoptable(it) }
                      .randomWeighted { it.getWeightForAiDecision(civInfo.state) }
  
@@ -716,7 +1394,29 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e73088fed3626e5d7b109866dde40abb
          }
      }
  
-@@ -439,9 +447,23 @@ object NextTurnAutomation {
+@@ -359,6 +385,10 @@ object NextTurnAutomation {
+         val scienceGP = greatPeople.firstOrNull { it.uniques.contains("Great Person - [Science]") }
+         if (scienceGP != null)  greatPerson = scienceGP
+         // Humans would pick a prophet or engineer, but it'd require more sophistication on part of the AI - a scientist is the safest option for now
++        civInfo.rlDecider?.takeIf { it.handles("greatperson") }?.let { decider ->
++            val options = greatPeople.toList()
++            greatPerson = options[RlDiplomacy.pick("greatperson", civInfo, decider, options.map { it.name }, options.indexOf(greatPerson))]
++        }
+ 
+         civInfo.units.addUnit(greatPerson, civInfo.cities.firstOrNull { it.isCapital() })
+ 
+@@ -381,6 +411,10 @@ object NextTurnAutomation {
+             if (civInfo.getResourceAmount(resource) >= 2)
+                 continue
+ 
++            val decider = civInfo.rlDecider?.takeIf { it.handles("space") }
++            if (decider != null && RlDiplomacy.pick("space", civInfo, decider, listOf("Nothing", "FreeResource"), 1,
++                    listOf(0, civInfo.getResourceAmount(resource))) == 0) continue
++
+             val unitToDisband = civInfo.units.getCivUnits()
+                 .filter { it.requiresResource(resource) }
+                 .minByOrNull { it.getForceEvaluation() }
+@@ -439,9 +473,23 @@ object NextTurnAutomation {
                      else availablePromotions.toList()
                          .randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
  
@@ -741,7 +1441,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e73088fed3626e5d7b109866dde40abb
          for (unit in sortedUnits) {
              // settlers need to move before automateSettlerEscorting(),
              // move spaceship parts before that to make sure we're not blocking them
-@@ -553,7 +575,9 @@ object NextTurnAutomation {
+@@ -553,7 +601,9 @@ object NextTurnAutomation {
      }
  
      fun automateCityBombardment(civInfo: Civilization) {
@@ -752,7 +1452,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e73088fed3626e5d7b109866dde40abb
      }
  
      fun automateCities(civInfo: Civilization) {
-@@ -564,16 +588,22 @@ object NextTurnAutomation {
+@@ -564,16 +614,22 @@ object NextTurnAutomation {
                      .sumOf { it.getStatForRanking(RankingType.Force) }
          val civHasSignificantlyWeakerMilitaryThanEnemies =
                  ownMilitaryStrength < sumOfEnemiesMilitaryStrength * 0.66f
@@ -778,7 +1478,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e73088fed3626e5d7b109866dde40abb
                  if (city.cityConstructions.constructionQueue.isNotEmpty())
                      continue // found a unit to build so move on
              }
-@@ -583,34 +613,46 @@ object NextTurnAutomation {
+@@ -583,34 +639,46 @@ object NextTurnAutomation {
      }
  
      private fun trainSettler(civInfo: Civilization) {
@@ -837,20 +1537,31 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..e73088fed3626e5d7b109866dde40abb
      }
  
      // Technically, this function should also check for civs that have liberated one or more cities
+@@ -637,7 +705,8 @@ object NextTurnAutomation {
+             civ.allyCiv
+         }
+ 
+-        civ.diplomaticVoteForCiv(chosenCiv?.civID)
++        val decider = civ.rlDecider?.takeIf { it.handles("vote") }
++        civ.diplomaticVoteForCiv((if (decider == null) chosenCiv else RlDiplomacy.vote(civ, decider, chosenCiv))?.civID)
+     }
+ 
+     private fun issueRequests(civInfo: Civilization) {
 diff --git a/core/src/com/unciv/logic/automation/civilization/ReligionAutomation.kt b/core/src/com/unciv/logic/automation/civilization/ReligionAutomation.kt
-index 470bd52ec8315f8b9cb8c1753418e7f06587181a..45759be87aeafa8e842b0fcd3ef24b06c978639a 100644
+index 470bd52ec8315f8b9cb8c1753418e7f06587181a..70f64802d90d2205958eb00abff7fc4e07427f26 100644
 --- a/core/src/com/unciv/logic/automation/civilization/ReligionAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/civilization/ReligionAutomation.kt
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,9 @@
  package com.unciv.logic.automation.civilization
  
  import com.unciv.Constants
++import com.unciv.logic.automation.RlDiplomacy
 +import com.unciv.logic.automation.RlPurchase
 +import com.unciv.logic.automation.RlPurchases
  import com.unciv.logic.city.City
  import com.unciv.logic.civilization.Civilization
  import com.unciv.logic.civilization.managers.ReligionState
-@@ -8,6 +10,7 @@ import com.unciv.logic.map.tile.Tile
+@@ -8,6 +11,7 @@ import com.unciv.logic.map.tile.Tile
  import com.unciv.models.Counter
  import com.unciv.models.ruleset.Belief
  import com.unciv.models.ruleset.BeliefType
@@ -858,7 +1569,7 @@ index 470bd52ec8315f8b9cb8c1753418e7f06587181a..45759be87aeafa8e842b0fcd3ef24b06
  import com.unciv.models.ruleset.unique.GameContext
  import com.unciv.models.ruleset.unique.UniqueType
  import com.unciv.models.stats.Stat
-@@ -21,6 +24,26 @@ object ReligionAutomation {
+@@ -21,6 +25,26 @@ object ReligionAutomation {
      // region faith spending
  
      fun spendFaithOnReligion(civInfo: Civilization) {
@@ -885,7 +1596,7 @@ index 470bd52ec8315f8b9cb8c1753418e7f06587181a..45759be87aeafa8e842b0fcd3ef24b06
          if (civInfo.cities.isEmpty()) return
  
          // Save for great prophet
-@@ -85,7 +108,7 @@ object ReligionAutomation {
+@@ -85,7 +109,7 @@ object ReligionAutomation {
                  .filter { (it.getStatBuyCost(city, Stat.Faith) ?: return@filter false) <= civInfo.religionManager.storedFaith }
                  .minByOrNull { it.getStatBuyCost(city, Stat.Faith)!! }
                  ?: continue
@@ -894,7 +1605,7 @@ index 470bd52ec8315f8b9cb8c1753418e7f06587181a..45759be87aeafa8e842b0fcd3ef24b06
              return
          }
      }
-@@ -132,7 +155,7 @@ object ReligionAutomation {
+@@ -132,7 +156,7 @@ object ReligionAutomation {
              else -> validCitiesToBuy.first()
          }
  
@@ -903,7 +1614,7 @@ index 470bd52ec8315f8b9cb8c1753418e7f06587181a..45759be87aeafa8e842b0fcd3ef24b06
          return
      }
  
-@@ -147,7 +170,7 @@ object ReligionAutomation {
+@@ -147,7 +171,7 @@ object ReligionAutomation {
              .filter { (greatProphetUnit.getStatBuyCost(it, Stat.Faith) ?: return@filter false) <= civInfo.religionManager.storedFaith }
              .minByOrNull { greatProphetUnit.getStatBuyCost(it, Stat.Faith)!! }
              ?: return
@@ -912,7 +1623,7 @@ index 470bd52ec8315f8b9cb8c1753418e7f06587181a..45759be87aeafa8e842b0fcd3ef24b06
      }
  
      private fun buyInquisitorNear(civInfo: Civilization, city: City) {
-@@ -178,7 +201,7 @@ object ReligionAutomation {
+@@ -178,7 +202,7 @@ object ReligionAutomation {
          val cityToBuy = validCitiesToBuy
              .minByOrNull { it.getCenterTile().aerialDistanceTo(city.getCenterTile()) } ?: return
  
@@ -921,7 +1632,7 @@ index 470bd52ec8315f8b9cb8c1753418e7f06587181a..45759be87aeafa8e842b0fcd3ef24b06
      }
  
      private fun buyGreatPerson(civInfo: Civilization) {
-@@ -201,7 +224,7 @@ object ReligionAutomation {
+@@ -201,7 +225,7 @@ object ReligionAutomation {
  
          val cityToBuy = validCitiesToBuy.first()
  
@@ -930,6 +1641,114 @@ index 470bd52ec8315f8b9cb8c1753418e7f06587181a..45759be87aeafa8e842b0fcd3ef24b06
      }
  
      // endregion
+@@ -425,7 +449,7 @@ object ReligionAutomation {
+         // line 4426 through 4870.
+         // This is way too much work for now, so I'll just choose a random pantheon instead.
+         // Should probably be changed later, but it works for now.
+-        val chosenPantheon = pickBeliefOfType(civInfo, BeliefType.Pantheon)
++        val chosenPantheon = decideBelief(civInfo, BeliefType.Pantheon)
+             ?: return // panic!
+         civInfo.religionManager.chooseBeliefs(
+             listOf(chosenPantheon),
+@@ -477,15 +501,23 @@ object ReligionAutomation {
+             if (belief == BeliefType.None) continue
+             repeat(beliefsToChoose[belief]) {
+                 chosenBeliefs.add(
+-                    pickBeliefOfType(civInfo, belief, chosenBeliefs) ?: return@repeat
++                    decideBelief(civInfo, belief, chosenBeliefs) ?: return@repeat
+                 )
+             }
+         }
+         return chosenBeliefs
+     }
+ 
++    /** RL: la credenza scelta dall'agente, se le decide lui; altrimenti quella con la valutazione più alta. */
++    private fun decideBelief(civInfo: Civilization, beliefType: BeliefType, additionalBeliefsToExclude: HashSet<Belief> = hashSetOf()): Belief? {
++        val options = availableBeliefs(civInfo, beliefType, additionalBeliefsToExclude)
++        val best = options.maxByOrNull { rateBelief(civInfo, it) } ?: return null
++        val decider = civInfo.rlDecider?.takeIf { it.handles("belief") } ?: return best
++        return options[RlDiplomacy.pick("belief", civInfo, decider, options.map { it.name }, options.indexOf(best), options.map { rateBelief(civInfo, it) })]
++    }
++
+     @Readonly
+-    private fun pickBeliefOfType(civInfo: Civilization, beliefType: BeliefType, additionalBeliefsToExclude: HashSet<Belief> = hashSetOf()): Belief? {
++    private fun availableBeliefs(civInfo: Civilization, beliefType: BeliefType, additionalBeliefsToExclude: HashSet<Belief>): List<Belief> {
+         return civInfo.gameInfo.ruleset.beliefs.values
+             .filter {
+                 (it.type == beliefType || beliefType == BeliefType.Any)
+@@ -495,7 +527,6 @@ object ReligionAutomation {
+                         .none { unique -> !unique.conditionalsApply(civInfo.state) }
+                     && it.getMatchingUniques(UniqueType.Unavailable, civInfo.state).none()
+             }
+-            .maxByOrNull { rateBelief(civInfo, it) }
+     }
+ 
+ 
+diff --git a/core/src/com/unciv/logic/automation/civilization/TradeAutomation.kt b/core/src/com/unciv/logic/automation/civilization/TradeAutomation.kt
+index bbe1ccccb0b7db0eb6a5317ba9622d7a64e901e9..c30373307737a32bffc6d4b0cc0f536a89b30cf3 100644
+--- a/core/src/com/unciv/logic/automation/civilization/TradeAutomation.kt
++++ b/core/src/com/unciv/logic/automation/civilization/TradeAutomation.kt
+@@ -1,5 +1,6 @@
+ package com.unciv.logic.automation.civilization
+ 
++import com.unciv.logic.automation.RlDiplomacy
+ import com.unciv.logic.civilization.Civilization
+ import com.unciv.logic.civilization.NotificationCategory
+ import com.unciv.logic.civilization.NotificationIcon
+@@ -31,11 +32,16 @@ object TradeAutomation {
+              * the same resource to ANOTHER civ in this turn. Complicated!
+              */
+             civInfo.tradeRequests.remove(tradeRequest)
+-            if (TradeEvaluation().isTradeAcceptable(tradeLogic.currentTrade, civInfo, otherCiv)) {
++            val acceptable = TradeEvaluation().isTradeAcceptable(tradeLogic.currentTrade, civInfo, otherCiv)
++            val decider = civInfo.rlDecider?.takeIf { it.handles("answer") }
++            // con l'agente la controfferta serve prima, per proporla tra le risposte possibili
++            val prepared = if (decider != null && !acceptable) getCounteroffer(civInfo, tradeRequest) else null
++            val answer = decider?.let { RlDiplomacy.answerTrade(civInfo, it, otherCiv, tradeRequest.trade, acceptable, prepared?.trade?.reverse()) }
++            if (if (answer == null) acceptable else answer == 1) {
+                 tradeLogic.acceptTrade()
+                 otherCiv.addNotification("[${civInfo.civName}] has accepted your trade request", NotificationCategory.Trade, NotificationIcon.Trade, civInfo.civName)
+             } else {
+-                val counteroffer = getCounteroffer(civInfo, tradeRequest)
++                val counteroffer = if (answer == null) getCounteroffer(civInfo, tradeRequest) else prepared.takeIf { answer == 2 }
+                 if (counteroffer != null) {
+                     otherCiv.addNotification("[${civInfo.civName}] has made a counteroffer to your trade request", NotificationCategory.Trade, NotificationIcon.Trade, civInfo.civName)
+                     otherCiv.tradeRequests.add(counteroffer)
+@@ -179,24 +185,21 @@ object TradeAutomation {
+         // We should A. add some sort of timer (20? 30 turns?) between luxury trade requests if they're denied - see DeclinedLuxExchange
+         // B. have a way for the AI to keep track of the "pending offers" - see DiplomacyManager.resourcesFromTrade
+ 
+-        for (otherCiv in knownCivs.filter {
+-            it.isMajorCiv() && !it.isAtWarWith(civInfo)
+-                && !civInfo.getDiplomacyManager(it)!!.hasFlag(DiplomacyFlags.DeclinedLuxExchange)
+-        }) {
+-
+-            val isEnemy = civInfo.getDiplomacyManager(otherCiv)!!.isRelationshipLevelLE(RelationshipLevel.Enemy)
+-            if (isEnemy || otherCiv.tradeRequests.any { it.requestingCiv == civInfo.civID })
+-                continue
+-
++        for (otherCiv in knownCivs.filter { canExchangeLuxuries(civInfo, it) }) {
+             val trades = potentialLuxuryTrades(civInfo, otherCiv)
+-            for (trade in trades) {
+-                val tradeRequest = TradeRequest(civInfo.civID, trade.reverse())
+-                otherCiv.tradeRequests.add(tradeRequest)
++            if (trades.isNotEmpty()) RlDiplomacy.propose("Luxuries", otherCiv) {
++                for (trade in trades) otherCiv.tradeRequests.add(TradeRequest(civInfo.civID, trade.reverse()))
+             }
+         }
+     }
+ 
+-    private fun potentialLuxuryTrades(civInfo: Civilization, otherCivInfo: Civilization): ArrayList<Trade> {
++    internal fun canExchangeLuxuries(civInfo: Civilization, otherCiv: Civilization) =
++        otherCiv.isMajorCiv() && !otherCiv.isAtWarWith(civInfo)
++            && !civInfo.getDiplomacyManager(otherCiv)!!.hasFlag(DiplomacyFlags.DeclinedLuxExchange)
++            && !civInfo.getDiplomacyManager(otherCiv)!!.isRelationshipLevelLE(RelationshipLevel.Enemy)
++            && otherCiv.tradeRequests.none { it.requestingCiv == civInfo.civID }
++
++    internal fun potentialLuxuryTrades(civInfo: Civilization, otherCivInfo: Civilization): ArrayList<Trade> {
+         val tradeLogic = TradeLogic(civInfo, otherCivInfo)
+         val ourTradableLuxuryResources = tradeLogic.ourAvailableOffers
+             .filter { it.type == TradeOfferType.Luxury_Resource && it.amount > 1 }
 diff --git a/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt b/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt
 index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..bc27c383b266c1a637ba06cf911c28e1dc1396b8 100644
 --- a/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt
@@ -1723,7 +2542,7 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..685e3e5cac71538984c3575c4f73f084
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..778085655f4475f309a958a012678fbc884922e2
+index 0000000000000000000000000000000000000000..a680276295a48de66f7f9ca9d5eb8e8b0b841512
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
 @@ -0,0 +1,303 @@
@@ -2026,7 +2845,7 @@ index 0000000000000000000000000000000000000000..778085655f4475f309a958a012678fbc
 +            fun names(items: Iterable<INamed>) = items.map { quote(it.name) }.toString()
 +            return "{\"techs\":$techs,\"policies\":$policies,\"buildings\":${names(ruleset.buildings.values)}," +
 +                "\"units\":${names(ruleset.units.values)},\"perpetual\":${names(PerpetualConstruction.perpetualConstructionsMap.values)}," +
-+                "\"improvements\":${names(ruleset.tileImprovements.values)},\"promotions\":${names(ruleset.unitPromotions.values)}}"
++                "\"improvements\":${names(ruleset.tileImprovements.values)},\"promotions\":${names(ruleset.unitPromotions.values)},\"beliefs\":${names(ruleset.beliefs.values)}}"
 +        }
 +    }
 +}

@@ -218,6 +218,23 @@ class ArmyEncoder(ManageEncoder):
         self.index = {name: i for i, name in enumerate(names)}
 
 
+class GovernEncoder(ManageEncoder):
+    """Decisioni di governo: proposte ai rivali e risposte alle loro, voto, credenze, grandi personaggi, risorse per l'astronave."""
+
+    domain = "govern"
+    types = ("diplo", "answer", "vote", "belief", "greatperson", "space")
+    actions = ("Nothing", "DeclareWar", "PrepareWar", "Peace", "Friendship", "Denounce", "Embassy", "OpenBorders", "ResearchAgreement",
+               "DefensivePact", "Luxuries", "AskHelp", "JoinWar", "TeamWar", "Refuse", "Accept", "Counteroffer", "DontSpyOnUs",
+               "DoNotSettleNearUs", "DoNotSpreadReligion", "DoNotAttackUs", "Vote", "FreeResource")
+    _raw_numbers = 34  # suggerimento dell'automazione, valore, scambio (7), terzo coinvolto (3), rivale (22): vedi RlDiplomacy.kt
+    _numbers = 2 * _raw_numbers
+    option_features = _numbers + _PLACE_NUMBERS + len(types)
+
+    def __init__(self, vocabulary: dict) -> None:
+        super().__init__(vocabulary)
+        self.index = {name: i for i, name in enumerate(dict.fromkeys([*self.actions, *vocabulary["beliefs"], *vocabulary["units"]]))}
+
+
 class UnitEncoder(CivEncoder):
     """Azioni di un'unità: fermarsi, muoversi, attaccare, costruire, azioni speciali."""
 
@@ -257,7 +274,8 @@ class UnitEncoder(CivEncoder):
         return state, ids, np.concatenate([values, change], axis=1)
 
 
-ENCODERS = {encoder.domain: encoder for encoder in (CivEncoder, CityEncoder, BuyEncoder, ManageEncoder, ArmyEncoder, UnitEncoder)}
+ENCODERS = {encoder.domain: encoder for encoder in (CivEncoder, CityEncoder, BuyEncoder, ManageEncoder, ArmyEncoder, UnitEncoder,
+                                               GovernEncoder)}
 
 
 def collate(encoded: Sequence[Encoded]) -> tuple[torch.Tensor, ...]:

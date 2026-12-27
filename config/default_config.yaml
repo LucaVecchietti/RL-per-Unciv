@@ -113,7 +113,7 @@ decision:
   record_seeds_start: 1000000     # registrazione: mappe disgiunte da valutazione (1..) e RL
   record_round_seeds: 10000       # mappe riservate a ogni giro di registrazione
   eval_seeds_start: 1
-  record_limits: {unit: 1000}     # decisioni conservate per partita (le unità ne prendono migliaia)
+  record_limits: {unit: 1000, govern: 1000}     # decisioni conservate per partita (le unità ne prendono migliaia)
   data_dir: "logs/decisions"      # partite registrate (non versionate)
   save_dir: "models/checkpoints/decision"
   scenarios:                      # partite varie: civiltà, numero di avversari, tipo e dimensione della mappa
