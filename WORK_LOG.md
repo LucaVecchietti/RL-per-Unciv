@@ -141,10 +141,18 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - In corso: 150 partite di registrazione, imitazione, RL congiunto a 7 reti fino alle 15:00, poi `governo_vari`, `tutto_vari_nuovo`, `maestro_vari_nuovo` (240 partite ciascuno).
 - TODO: leggere `governo_vari`; decidere se attivare città-stato, barbari e spie; azioni residue delle unità.
 
-- **Partita completa (File 30), pronta ma non ancora attiva**: città-stato, barbari e spie si accendono con `decision.scenarios.minor_powers`
+- **Partita completa (File 30), pronta (attivata più sotto)**: città-stato, barbari e spie si accendono con `decision.scenarios.minor_powers`
   (ora `false`: le verifiche in corso usano le partite di prima). Nuovo ambito `minor`: città-stato, spie, colpi di stato (`RlMinor.kt`, `MinorEncoder`).
   Provato con tutte le reti (governo solo imitato, `minor` affidato al maestro) su mappe da Tiny a Huge (11 rivali, 16 città-stato): nessun errore. Suite: 257 passati.
   **TODO**: a verifiche finite, sostituire `Unciv-decisions.jar`, attivare, registrare e imitare `minor`, RL con 8 reti, rimisurare i riferimenti.
+- **Agente a 7 reti ADOTTATO (27/12): `governo_{civ,city,buy,manage,army,unit,govern}.pt`.** RL congiunto fermato a 13 cicli (832 partite) dalla protezione
+  di Claude Code per memoria scarsa; resto dell'RL saltato. Su 240 partite varie: `governo_vari` 117 vinte, `tutto_vari_nuovo` 123, `maestro_vari_nuovo` 59.
+  Differenze appaiate: -2,5 punti sull'agente precedente (errore standard 4,0: alla pari), +24,2 sul maestro (3,7). Adottato perché decide più cose, non perché vinca di più.
+  Per mappa: Tiny 49/90, Small 38/71, Medium 24/55, Large 5/16, Huge 1/8. Vittorie: 83 scientifiche, 32 culturali, 2 per dominio.
+- **Partita completa ATTIVATA**: `minor_powers: true` e nuovo `Unciv-decisions.jar` (precedente: `unciv/Unciv-decisions-prima-delle-citta-stato.jar`). Suite: 257 passati.
+  I risultati precedenti non sono confrontabili con quelli delle partite complete.
+- In corso: 150 partite di registrazione di `minor`, imitazione, RL congiunto a 8 reti fino a mezzanotte, poi `completo`, `governo_completo`, `maestro_completo` (240 partite ciascuno).
+- TODO: leggere `completo`; mappe grandi; azioni residue (File 30).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
