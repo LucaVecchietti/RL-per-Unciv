@@ -20,7 +20,7 @@ propria può venire solo dall'RL.
 ## Restano al motore
 - Contenuto delle controfferte e quantità di oro nelle proposte di pace e ambasciata; quale unità o edificio sacrificare per l'astronave.
 - Paracadute, regali di unità, coordinamento delle scorte (File 28).
-- Città-stato, barbari e spie: **spenti nelle partite attuali**. Attivarli cambia le partite e quindi tutti i riferimenti.
+- Città-stato, barbari e spie: File 30.
 
 ## Difetto corretto
 Fuori dal proprio turno la nostra civiltà risulta "umana": i grandi personaggi gratuiti ottenuti in quel momento (per esempio

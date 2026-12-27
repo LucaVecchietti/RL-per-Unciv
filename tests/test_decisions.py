@@ -8,7 +8,7 @@ import pytest
 import numpy as np
 import torch
 
-from src.agents.decision_policy import (ArmyEncoder, BuyEncoder, CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, GovernEncoder,
+from src.agents.decision_policy import (ArmyEncoder, BuyEncoder, CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, GovernEncoder, MinorEncoder,
                                         ManageEncoder, UnitEncoder, collate)
 from src.envs.decision_game import DecisionGame, EngineError
 from src.utils.game_pool import run_games
@@ -297,6 +297,17 @@ def test_govern_encoder_handles_each_kind_of_decision():
         assert state.shape == (encoder.state_size,)
         assert features.shape == (len(decision["options"]), encoder.option_features)
     assert encoder.encode(proposals)[2][1, 1:34].all()  # nessun numero perso
+
+
+def test_minor_encoder_handles_each_kind_of_decision():
+    encoder = MinorEncoder(VOCABULARY)
+    gift = make_management("citystate", [["Nothing", -1, 0] + [0] * 24, ["Gift500", -1, 1] + [2] * 24])
+    for decision in (gift, make_management("spy", [["Stay", -1, 1, 1, 0], ["MoveSpy", -1, 0] + [1] * 13]),
+                     make_management("coup", [["Nothing", -1, 1] + [1] * 24, ["Coup", -1, 0] + [1] * 24])):
+        state, _, features = encoder.encode(decision)
+        assert state.shape == (encoder.state_size,)
+        assert features.shape == (len(decision["options"]), encoder.option_features)
+    assert encoder.encode(gift)[2][1, :25].all()  # nessun numero perso
 
 
 def test_scenario_reaches_the_engine(game, monkeypatch):

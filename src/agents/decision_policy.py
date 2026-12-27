@@ -235,6 +235,22 @@ class GovernEncoder(ManageEncoder):
         self.index = {name: i for i, name in enumerate(dict.fromkeys([*self.actions, *vocabulary["beliefs"], *vocabulary["units"]]))}
 
 
+class MinorEncoder(ManageEncoder):
+    """Rapporti con le città-stato e spie."""
+
+    domain = "minor"
+    types = ("citystate", "spy", "coup")
+    actions = ("Nothing", "Peace", "Protect", "StopProtecting", "Gift250", "Gift500", "Gift1000", "TributeGold", "TributeWorker", "Marry",
+               "DeclareWar", "PrepareWar", "Stay", "MoveSpy", "Coup")
+    _raw_numbers = 25  # suggerimento dell'automazione, 2 numeri dell'azione, città-stato (22) oppure città della spia: vedi RlMinor.kt
+    _numbers = 2 * _raw_numbers
+    option_features = _numbers + _PLACE_NUMBERS + len(types)
+
+    def __init__(self, vocabulary: dict) -> None:
+        super().__init__(vocabulary)
+        self.index = {name: i for i, name in enumerate(self.actions)}
+
+
 class UnitEncoder(CivEncoder):
     """Azioni di un'unità: fermarsi, muoversi, attaccare, costruire, azioni speciali."""
 
@@ -275,7 +291,7 @@ class UnitEncoder(CivEncoder):
 
 
 ENCODERS = {encoder.domain: encoder for encoder in (CivEncoder, CityEncoder, BuyEncoder, ManageEncoder, ArmyEncoder, UnitEncoder,
-                                               GovernEncoder)}
+                                               GovernEncoder, MinorEncoder)}
 
 
 def collate(encoded: Sequence[Encoded]) -> tuple[torch.Tensor, ...]:

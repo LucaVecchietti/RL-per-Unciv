@@ -26,3 +26,12 @@ def test_scenarios_cover_everything_and_never_repeat_a_nation():
 def test_names_with_spaces_fit_the_protocol():
     scenario = Scenario("The Huns", ("Rome", "The Ottomans"), "Inner Sea", "Small")
     assert scenario.arguments == ("Rome,The_Ottomans", "The_Huns Inner_Sea Small")
+
+
+def test_full_games_add_only_the_city_states():
+    full = {**SETTINGS, "minor_powers": True}
+    for seed in range(50):
+        plain, complete = make_scenario({**SETTINGS, "minor_powers": False}, seed), make_scenario(full, seed)
+        assert plain.city_states is None
+        assert complete.city_states == SETTINGS["sizes"][complete.map_size]["city_states"]
+        assert complete.arguments == (plain.arguments[0], f"{plain.arguments[1]} {complete.city_states}")

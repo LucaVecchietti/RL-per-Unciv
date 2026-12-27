@@ -195,10 +195,10 @@ index 0000000000000000000000000000000000000000..5f572882049948108f195e0b7bf31792
 +}
 diff --git a/core/src/com/unciv/logic/automation/RlDiplomacy.kt b/core/src/com/unciv/logic/automation/RlDiplomacy.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..a0a49b29c71cebff04833796ff89c0dec61c46bc
+index 0000000000000000000000000000000000000000..878fb9015a3d55bdd462df184ff8095ebd567536
 --- /dev/null
 +++ b/core/src/com/unciv/logic/automation/RlDiplomacy.kt
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,202 @@
 +package com.unciv.logic.automation
 +
 +import com.unciv.Constants
@@ -238,6 +238,10 @@ index 0000000000000000000000000000000000000000..a0a49b29c71cebff04833796ff89c0de
 +
 +    private var collected: ArrayList<Proposal>? = null
 +
++    /** Ciò che l'automazione vorrebbe fare in questo turno con ogni città-stato: DeclareWar, PrepareWar, Peace. */
++    var minorPlans: Map<Civilization, String> = emptyMap()
++        private set
++
 +    /** L'automazione sta per fare una proposta: la fa, oppure la dichiara soltanto se la si sta interrogando. */
 +    fun propose(name: String, civ: Civilization, target: Civilization? = null, run: () -> Unit) {
 +        val list = collected
@@ -249,6 +253,9 @@ index 0000000000000000000000000000000000000000..a0a49b29c71cebff04833796ff89c0de
 +        val wanted = ArrayList<Proposal>()
 +        collected = wanted
 +        try { automation() } finally { collected = null }
++        // guerra e pace con le città-stato: le decide l'agente in RlMinor, se se ne occupa, altrimenti l'automazione
++        val minor = wanted.filter { it.civ.isCityState }
++        if (decider.handles("citystate")) { minorPlans = minor.associate { it.civ to it.name } } else minor.forEach { it.run() }
 +        for (rival in rivals(civ)) {
 +            val done = ArrayList<Proposal>()
 +            repeat(MAX_PROPOSALS) {
@@ -391,6 +398,157 @@ index 0000000000000000000000000000000000000000..a0a49b29c71cebff04833796ff89c0de
 +    private fun distance(civ: Civilization, rival: Civilization): Int {
 +        val known = rival.cities.map { it.getCenterTile() }.filter { it.isExplored(civ) }
 +        return known.minOfOrNull { tile -> civ.cities.minOfOrNull { it.getCenterTile().aerialDistanceTo(tile) } ?: -1 } ?: -1
++    }
++    // endregion
++}
+diff --git a/core/src/com/unciv/logic/automation/RlMinor.kt b/core/src/com/unciv/logic/automation/RlMinor.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..6b61bb50263a2c0a577f3f7ea0afa4edc8ce8e24
+--- /dev/null
++++ b/core/src/com/unciv/logic/automation/RlMinor.kt
+@@ -0,0 +1,145 @@
++package com.unciv.logic.automation
++
++import com.unciv.logic.automation.civilization.DiplomacyAutomation
++import com.unciv.logic.automation.civilization.NextTurnAutomation
++import com.unciv.logic.automation.unit.EspionageAutomation
++import com.unciv.logic.city.City
++import com.unciv.logic.civilization.Civilization
++import com.unciv.logic.civilization.diplomacy.DiplomacyFlags
++import com.unciv.logic.civilization.diplomacy.DiplomaticStatus
++import com.unciv.logic.trade.TradeRequest
++import com.unciv.models.Spy
++import com.unciv.models.SpyAction
++import com.unciv.models.stats.Stat
++import com.unciv.ui.screens.victoryscreen.RankingType
++
++/**
++ * RL: rapporti con le città-stato (doni, protezione, tributi, matrimonio, guerra e pace) e spie.
++ *
++ * Il primo numero di ogni opzione dice se è ciò che farebbe l'automazione, come in [RlDiplomacy].
++ */
++object RlMinor {
++    private const val NOTHING = "Nothing"
++    /** Azioni verso la stessa città-stato in un turno. */
++    private const val MAX_ACTIONS = 4
++    private val gifts = listOf(250, 500, 1000)
++
++    private class Action(val name: String, val gold: Int = 0, val influence: Int = 0, val run: () -> Unit)
++
++    // region città-stato
++    /** [wanted]: nome dell'azione che l'automazione farebbe adesso verso quella città-stato, null = nessuna. */
++    fun cityStates(civ: Civilization, decider: RlDecider, wanted: (Civilization) -> String?) {
++        for (state in civ.getKnownCivs().filter { it.isCityState && !it.isDefeated() }.toList()) {
++            val done = HashSet<String>()
++            repeat(MAX_ACTIONS) {
++                if (civ.isDefeated() || state.isDefeated() || state.cities.isEmpty()) return@repeat
++                val legal = legalActions(civ, state).filter { it.name !in done }
++                if (legal.isEmpty()) return@repeat
++                val teacher = wanted(state).let { name -> legal.indexOfFirst { it.name == name } } + 1
++                val about = describeState(civ, state)
++                val options = (listOf(Action(NOTHING) {}) + legal).mapIndexed { i, action ->
++                    RlOption(action.name, null, listOf<Number>(if (i == teacher) 1 else 0, action.gold, action.influence) + about)
++                }
++                val index = decider.chooseOption("citystate", civ, null, options, teacher)
++                if (index == 0) {
++                    done.addAll(legal.map { it.name })
++                    return@repeat
++                }
++                // un solo dono per turno: il successivo si può valutare al turno dopo
++                val name = legal[index - 1].name
++                done.addAll(if (name.startsWith("Gift")) gifts.map { "Gift$it" } else listOf(name))
++                legal[index - 1].run()
++            }
++        }
++    }
++
++    private fun legalActions(civ: Civilization, state: Civilization): List<Action> = buildList {
++        val functions = state.cityStateFunctions
++        val ours = civ.getDiplomacyManager(state)!!
++        if (civ.isAtWarWith(state)) {
++            if (DiplomacyAutomation.canOfferPeace(civ, state)) add(Action("Peace") {
++                state.tradeRequests.add(TradeRequest(civ.civID, DiplomacyAutomation.peaceTrade(civ, state).reverse()))
++            })
++            return@buildList
++        }
++        if (functions.otherCivCanPledgeProtection(civ)) add(Action("Protect") { functions.addProtectorCiv(civ) })
++        if (functions.otherCivCanWithdrawProtection(civ)) add(Action("StopProtecting") { functions.removeProtectorCiv(civ) })
++        for (gift in gifts) if (civ.gold >= gift)
++            add(Action("Gift$gift", -gift, functions.influenceGainedByGift(civ, gift)) { functions.receiveGoldGift(civ, gift) })
++        // stesse condizioni dei pulsanti del gioco
++        if (functions.getTributeWillingness(civ) >= 0) add(Action("TributeGold", functions.goldGainedByTribute()) { functions.tributeGold(civ) })
++        if (functions.getTributeWillingness(civ, demandingWorker = true) >= 0) add(Action("TributeWorker") { functions.tributeWorker(civ) })
++        if (functions.canBeMarriedBy(civ)) add(Action("Marry", -functions.getDiplomaticMarriageCost()) { functions.diplomaticMarriage(civ) })
++        if (ours.canDeclareWar() && civ.cities.isNotEmpty()) {
++            add(Action("DeclareWar") { ours.declareWar() })
++            if (!ours.hasFlag(DiplomacyFlags.WaryOf)) add(Action("PrepareWar") { ours.setFlag(DiplomacyFlags.WaryOf, -1) })
++        }
++    }
++
++    /** 22 numeri sulla città-stato; stesso ordine in `MinorEncoder` (Python). */
++    private fun describeState(civ: Civilization, state: Civilization): List<Number> {
++        fun flag(value: Boolean) = if (value) 1 else 0
++        val theirs = state.getDiplomacyManager(civ)!!
++        val ally = state.allyCiv
++        val capital = state.getCapital()?.getCenterTile()
++        val distance = if (capital == null || !capital.isExplored(civ)) -1
++            else civ.cities.minOfOrNull { it.getCenterTile().aerialDistanceTo(capital) } ?: -1
++        val provides = listOf(Stat.Culture, Stat.Faith, Stat.Food, Stat.Happiness, Stat.Production, Stat.Science)
++            .map { flag(state.cityStateFunctions.canProvideStat(it)) }
++        return listOf<Number>(theirs.getInfluence(), theirs.relationshipIgnoreAfraid().ordinal, flag(ally == civ), flag(ally != null && ally != civ),
++            if (ally != null && ally != civ) state.getDiplomacyManager(ally)!!.getInfluence() else 0,
++            flag(theirs.diplomaticStatus == DiplomaticStatus.Protector), state.cityStateFunctions.getProtectorCivs().count { it != civ },
++            flag(civ.isAtWarWith(state)), NextTurnAutomation.valueCityStateAlliance(civ, state, true),
++            state.getStatForRanking(RankingType.Force).toFloat() / (civ.getStatForRanking(RankingType.Force) + 1), distance,
++            state.questManager.getAssignedQuestsFor(civ).count(), state.questManager.getInvestmentMultiplier(civ),
++            civ.gold, civ.getHappiness(), civ.getKnownCivs().count { it.isCityState && it.allyCiv == civ }) + provides
++    }
++    // endregion
++
++    // region spie
++    /** Dove mandare ogni spia libera, poi se tentare un colpo di stato. */
++    fun spies(civ: Civilization, decider: RlDecider) {
++        val automation = EspionageAutomation(civ)
++        for (spy in civ.espionageManager.spyList.toList()) {
++            if (!spy.isAlive() || spy.isMovingIn()) continue
++            val idle = !spy.isDoingWork()
++            val here = spy.getCityOrNull()
++            // chi sta lavorando può essere spostato, ma l'automazione non lo farebbe
++            val destinations = civ.gameInfo.getCities().filter { it != here && !it.isBeingRazed && spy.canMoveTo(it) }.toList()
++            if (destinations.isEmpty()) continue
++            val planned = if (idle) automation.rlDestination(spy) else null
++            val teacher = destinations.indexOf(planned) + 1
++            val options = listOf(RlOption("Stay", null, describeCity(civ, spy, here, teacher == 0))) + destinations.mapIndexed { i, city ->
++                RlOption("MoveSpy", null, describeCity(civ, spy, city, i + 1 == teacher)) }
++            val index = decider.chooseOption("spy", civ, null, options, teacher)
++            if (index > 0) spy.moveTo(destinations[index - 1])
++        }
++        for (spy in civ.espionageManager.spyList.toList()) {
++            if (!spy.isAlive() || !spy.canDoCoup() || spy.action == SpyAction.Coup) continue
++            val chance = spy.getCoupChanceOfSuccess(false)
++            val teacher = if (automation.rlWouldStageCoup(spy)) 1 else 0
++            val about = describeState(civ, spy.getCity().civ)
++            val options = listOf(NOTHING, "Coup").mapIndexed { i, name ->
++                RlOption(name, null, listOf<Number>(if (i == teacher) 1 else 0, chance * 100, spy.rank) + about) }
++            if (decider.chooseOption("coup", civ, null, options, teacher) == 1) spy.setAction(SpyAction.Coup, 1)
++        }
++    }
++
++    private fun Spy.isMovingIn() = action == SpyAction.Moving || action == SpyAction.EstablishNetwork
++
++    /** 14 numeri sulla città (zero per il rifugio); stesso ordine in `MinorEncoder` (Python). */
++    private fun describeCity(civ: Civilization, spy: Spy, city: City?, planned: Boolean): List<Number> {
++        fun flag(value: Boolean) = if (value) 1 else 0
++        val head = listOf<Number>(flag(planned), spy.rank, flag(spy.isDoingWork()))
++        if (city == null) return head
++        val owner = city.civ
++        val state = if (owner.isCityState) owner.getDiplomacyManager(civ) else null
++        return head + listOf<Number>(flag(owner == civ), flag(owner.isMajorCiv() && owner != civ), flag(owner.isCityState), flag(city.isCapital()),
++            city.population.population, if (owner == civ) city.cityStats.currentCityStats.science else 0,
++            if (owner.isMajorCiv() && owner != civ) civ.espionageManager.getTechsToSteal(owner).size else 0,
++            state?.getInfluence() ?: 0, flag(state != null && owner.allyCiv == civ),
++            if (state != null) NextTurnAutomation.valueCityStateAlliance(civ, owner, true) else 0,
++            civ.espionageManager.spyList.count { it.getCityOrNull()?.civ == owner })
 +    }
 +    // endregion
 +}
@@ -1253,20 +1411,21 @@ index 020ebfc1e5d7bb4fab5ec4563e86a9750f398a3f..977c5f86e261bd14c4baa52df2ccbf99
 +    // endregion
  }
 diff --git a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
-index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc38747b0d3 100644
+index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..74c104ea6faaeb1dcc4b636de0caa23c98f0d61d 100644
 --- a/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/civilization/NextTurnAutomation.kt
-@@ -2,6 +2,9 @@ package com.unciv.logic.automation.civilization
+@@ -2,6 +2,10 @@ package com.unciv.logic.automation.civilization
  
  import com.unciv.UncivGame
  import com.unciv.logic.automation.Automation
 +import com.unciv.logic.automation.RlCities
 +import com.unciv.logic.automation.RlDiplomacy
++import com.unciv.logic.automation.RlMinor
 +import com.unciv.logic.automation.RlUnits
  import com.unciv.logic.automation.ThreatLevel
  import com.unciv.logic.automation.Timers.Companion.timeThis
  import com.unciv.logic.automation.unit.CivilianUnitAutomation
-@@ -42,28 +45,26 @@ object NextTurnAutomation {
+@@ -42,28 +46,26 @@ object NextTurnAutomation {
          if (civInfo.isBarbarian) return BarbarianAutomation(civInfo).automate()
          if (civInfo.isSpectator()) return // When there's a spectator in multiplayer games, it's processed automatically, but shouldn't be able to actually do anything
  
@@ -1306,7 +1465,26 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
              issueRequests(civInfo)
              adoptPolicy(civInfo)  // todo can take a second - why?
              freeUpSpaceResources(civInfo)
-@@ -98,6 +99,22 @@ object NextTurnAutomation {
+@@ -75,7 +77,7 @@ object NextTurnAutomation {
+         chooseTechToResearch(civInfo)
+         automateCityBombardment(civInfo)
+         if (tradeAndChangeState) UseGoldAutomation.useGold(civInfo)
+-        if (tradeAndChangeState && !civInfo.isCityState) {
++        if (tradeAndChangeState && !civInfo.isCityState && civInfo.rlDecider?.handles("citystate") != true) {
+             protectCityStates(civInfo)
+             bullyCityStates(civInfo)
+         }
+@@ -88,7 +90,8 @@ object NextTurnAutomation {
+             }
+             if (civInfo.gameInfo.isEspionageEnabled()) {
+                 // Do after cities are conquered
+-                EspionageAutomation(civInfo).automateSpies()
++                val decider = civInfo.rlDecider?.takeIf { it.handles("spy") }
++                if (decider != null) RlMinor.spies(civInfo, decider) else EspionageAutomation(civInfo).automateSpies()
+             }
+         }
+ 
+@@ -98,6 +101,22 @@ object NextTurnAutomation {
          tryVoteForDiplomaticVictory(civInfo)
      }
  
@@ -1329,7 +1507,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
      fun automateGoldToSciencePercentage(civInfo: Civilization) {
          // Don't let the AI run blindly with the default convert-gold-to-science ratio if that option is enabled
          val estimatedIncome = civInfo.stats.statsForNextTurn.gold.toInt()
-@@ -114,6 +131,7 @@ object NextTurnAutomation {
+@@ -114,6 +133,7 @@ object NextTurnAutomation {
      }
      
      private fun respondToPopupAlerts(civInfo: Civilization) {
@@ -1337,7 +1515,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
          for (popupAlert in civInfo.popupAlerts.toList()) { // toList because this can trigger other things that give alerts, like Golden Age
              
              
-@@ -122,8 +140,9 @@ object NextTurnAutomation {
+@@ -122,8 +142,9 @@ object NextTurnAutomation {
                      val demandingCiv = civInfo.gameInfo.getCivilization(popupAlert.value)
                      if (demandingCiv.isDefeated()) break // ignore demand from dead civ. break since we're in an inner for loop
                      val diploManager = civInfo.getDiplomacyManager(demandingCiv)!!
@@ -1349,7 +1527,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
                          diploManager.agreeToDemand(demand)
                      else diploManager.refuseDemand(demand)
                  }
-@@ -133,8 +152,9 @@ object NextTurnAutomation {
+@@ -133,8 +154,9 @@ object NextTurnAutomation {
                  val requestingCiv = civInfo.gameInfo.getCivilization(popupAlert.value)
                  if (requestingCiv.isDefeated()) continue // ignore DOF from dead civ
                  val diploManager = civInfo.getDiplomacyManager(requestingCiv)!!
@@ -1361,7 +1539,30 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
                      diploManager.signDeclarationOfFriendship()
                      requestingCiv.addNotification("We have signed a Declaration of Friendship with [${civInfo.civName}]!", NotificationCategory.Diplomacy, NotificationIcon.Diplomacy, civInfo.civName)
                  } else  {
-@@ -258,7 +278,8 @@ object NextTurnAutomation {
+@@ -223,13 +245,17 @@ object NextTurnAutomation {
+         }
+     }
+ 
++    internal fun wantsToBully(civInfo: Civilization, state: Civilization): Boolean {
++        val diplomacyManager = state.getDiplomacyManager(civInfo)!!
++        return diplomacyManager.isRelationshipLevelLT(RelationshipLevel.Friend)
++            && diplomacyManager.diplomaticStatus == DiplomaticStatus.Peace
++            && valueCityStateAlliance(civInfo, state) <= 0
++            && state.cityStateFunctions.getTributeWillingness(civInfo) >= 0
++    }
++
+     private fun bullyCityStates(civInfo: Civilization) {
+         for (state in civInfo.getKnownCivs().filter { !it.isDefeated() && it.isCityState }.toList()) {
+-            val diplomacyManager = state.getDiplomacyManager(civInfo)!!
+-            if (diplomacyManager.isRelationshipLevelLT(RelationshipLevel.Friend)
+-                    && diplomacyManager.diplomaticStatus == DiplomaticStatus.Peace
+-                    && valueCityStateAlliance(civInfo, state) <= 0
+-                    && state.cityStateFunctions.getTributeWillingness(civInfo) >= 0) {
++            if (wantsToBully(civInfo, state)) {
+                 if (state.cityStateFunctions.getTributeWillingness(civInfo, demandingWorker = true) > 0)
+                     state.cityStateFunctions.tributeWorker(civInfo)
+                 else
+@@ -258,7 +284,8 @@ object NextTurnAutomation {
                  it.any { it.getWeightForAiDecision(stateForConditionals) > 0 }
              } ?: costs.last()
              val chosenTech = mostExpensiveTechs.randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
@@ -1371,7 +1572,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
          }
          if (civInfo.tech.techsToResearch.isEmpty()) {
              val costs = getGroupedResearchableTechs()
-@@ -277,7 +298,8 @@ object NextTurnAutomation {
+@@ -277,7 +304,8 @@ object NextTurnAutomation {
                      (cheapestTechs + techsAdvanced).randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
                  }
  
@@ -1381,7 +1582,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
          }
      }
  
-@@ -341,7 +363,11 @@ object NextTurnAutomation {
+@@ -341,7 +369,11 @@ object NextTurnAutomation {
                  else targetBranch.policies.filter { civInfo.policies.isAdoptable(it) }
                      .randomWeighted { it.getWeightForAiDecision(civInfo.state) }
  
@@ -1394,7 +1595,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
          }
      }
  
-@@ -359,6 +385,10 @@ object NextTurnAutomation {
+@@ -359,6 +391,10 @@ object NextTurnAutomation {
          val scienceGP = greatPeople.firstOrNull { it.uniques.contains("Great Person - [Science]") }
          if (scienceGP != null)  greatPerson = scienceGP
          // Humans would pick a prophet or engineer, but it'd require more sophistication on part of the AI - a scientist is the safest option for now
@@ -1405,7 +1606,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
  
          civInfo.units.addUnit(greatPerson, civInfo.cities.firstOrNull { it.isCapital() })
  
-@@ -381,6 +411,10 @@ object NextTurnAutomation {
+@@ -381,6 +417,10 @@ object NextTurnAutomation {
              if (civInfo.getResourceAmount(resource) >= 2)
                  continue
  
@@ -1416,7 +1617,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
              val unitToDisband = civInfo.units.getCivUnits()
                  .filter { it.requiresResource(resource) }
                  .minByOrNull { it.getForceEvaluation() }
-@@ -439,9 +473,23 @@ object NextTurnAutomation {
+@@ -439,9 +479,23 @@ object NextTurnAutomation {
                      else availablePromotions.toList()
                          .randomWeighted { it.getWeightForAiDecision(stateForConditionals) }
  
@@ -1441,7 +1642,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
          for (unit in sortedUnits) {
              // settlers need to move before automateSettlerEscorting(),
              // move spaceship parts before that to make sure we're not blocking them
-@@ -553,7 +601,9 @@ object NextTurnAutomation {
+@@ -553,7 +607,9 @@ object NextTurnAutomation {
      }
  
      fun automateCityBombardment(civInfo: Civilization) {
@@ -1452,7 +1653,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
      }
  
      fun automateCities(civInfo: Civilization) {
-@@ -564,16 +614,22 @@ object NextTurnAutomation {
+@@ -564,16 +620,22 @@ object NextTurnAutomation {
                      .sumOf { it.getStatForRanking(RankingType.Force) }
          val civHasSignificantlyWeakerMilitaryThanEnemies =
                  ownMilitaryStrength < sumOfEnemiesMilitaryStrength * 0.66f
@@ -1478,7 +1679,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
                  if (city.cityConstructions.constructionQueue.isNotEmpty())
                      continue // found a unit to build so move on
              }
-@@ -583,34 +639,46 @@ object NextTurnAutomation {
+@@ -583,34 +645,46 @@ object NextTurnAutomation {
      }
  
      private fun trainSettler(civInfo: Civilization) {
@@ -1537,7 +1738,7 @@ index d54c7cd1db9dacd61e55ac0c71c8d18740843e4b..ff864b542b73927c4baf6e06474d9dc3
      }
  
      // Technically, this function should also check for civs that have liberated one or more cities
-@@ -637,7 +705,8 @@ object NextTurnAutomation {
+@@ -637,7 +711,8 @@ object NextTurnAutomation {
              civ.allyCiv
          }
  
@@ -1750,18 +1951,20 @@ index bbe1ccccb0b7db0eb6a5317ba9622d7a64e901e9..c30373307737a32bffc6d4b0cc0f536a
          val ourTradableLuxuryResources = tradeLogic.ourAvailableOffers
              .filter { it.type == TradeOfferType.Luxury_Resource && it.amount > 1 }
 diff --git a/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt b/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt
-index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..bc27c383b266c1a637ba06cf911c28e1dc1396b8 100644
+index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..bf8b38cb5d58640b13b8fc1a5017b9d47dc85756 100644
 --- a/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt
 +++ b/core/src/com/unciv/logic/automation/civilization/UseGoldAutomation.kt
-@@ -1,5 +1,7 @@
+@@ -1,5 +1,9 @@
  package com.unciv.logic.automation.civilization
  
++import com.unciv.logic.automation.RlDiplomacy
++import com.unciv.logic.automation.RlMinor
 +import com.unciv.logic.automation.RlPurchase
 +import com.unciv.logic.automation.RlPurchases
  import com.unciv.logic.automation.unit.UnitAutomation
  import com.unciv.logic.city.City
  import com.unciv.logic.civilization.Civilization
-@@ -18,12 +20,18 @@ object UseGoldAutomation {
+@@ -18,11 +22,19 @@ object UseGoldAutomation {
  
      /** allow AI to spend money to purchase city-state friendship, buildings & unit */
      fun useGold(civ: Civilization) {
@@ -1771,17 +1974,20 @@ index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..bc27c383b266c1a637ba06cf911c28e1
 +        else for (unit in civ.units.getCivUnits())
              UnitAutomation.tryUpgradeUnit(unit)
  
-         if (civ.isMajorCiv())
-             useGoldForCityStates(civ)
- 
+-        if (civ.isMajorCiv())
+-            useGoldForCityStates(civ)
 +        val decider = civ.rlDecider
++        if (civ.isMajorCiv()) {
++            if (decider != null && decider.handles("citystate")) RlMinor.cityStates(civ, decider) { rlCityStatePlan(civ, it) }
++            else useGoldForCityStates(civ)
++        }
++
 +        if (decider != null && decider.handles("buygold"))
 +            return RlPurchases.spend(civ, decider, Stat.Gold) { rlSuggestion(civ) }
-+
+ 
          for (city in civ.cities.sortedByDescending { it.cityStats.currentCityStats.production }) {
              // Low production cities are disallowed from building military and world wonders, and have low priority for xp buildings
-             val construction = city.cityConstructions.getCurrentConstruction()
-@@ -37,6 +45,25 @@ object UseGoldAutomation {
+@@ -37,11 +49,50 @@ object UseGoldAutomation {
          maybeBuyCityTiles(civ)
      }
  
@@ -1804,9 +2010,68 @@ index 0de9ca2771c11e1e4e2691adac23fd77d597d03a..bc27c383b266c1a637ba06cf911c28e1
 +        return null
 +    }
 +
++
++    /** RL: nome dell'azione che l'automazione farebbe adesso verso [state], nell'ordine in cui le compie; null = nessuna. */
++    private fun rlCityStatePlan(civ: Civilization, state: Civilization): String? {
++        RlDiplomacy.minorPlans[state]?.let { if ((it == "Peace") == civ.isAtWarWith(state)) return it }
++        val peaceful = MotivationToAttackAutomation.hasAtLeastMotivationToAttack(civ, state, 0f) <= 0
++        if (peaceful && civ.getHappiness() > 0 && state.cityStateFunctions.canBeMarriedBy(civ)) return "Marry"
++        if (peaceful && civ.gold >= 500 && favouriteCityState(civ) == state && wantsToGift(civ, state)) return if (civ.gold >= 1000) "Gift1000" else "Gift500"
++        if (state.cityStateFunctions.otherCivCanPledgeProtection(civ)) return "Protect"
++        if (NextTurnAutomation.wantsToBully(civ, state))
++            return if (state.cityStateFunctions.getTributeWillingness(civ, demandingWorker = true) > 0) "TributeWorker" else "TributeGold"
++        return null
++    }
++
++    private fun peacefulCityStates(civ: Civilization) =
++        civ.getKnownCivs().filter { it.isCityState && MotivationToAttackAutomation.hasAtLeastMotivationToAttack(civ, it, 0f) <= 0 }.toList()
++
++    private fun favouriteCityState(civ: Civilization, known: List<Civilization> = peacefulCityStates(civ)): Civilization? = known
++        .filter { it.allyCiv != civ }
++        .associateWith { NextTurnAutomation.valueCityStateAlliance(civ, it, true) }
++        .maxByOrNull { it.value }?.takeIf { it.value > 0 }?.key
  
      private fun useGoldForCityStates(civ: Civilization) {
          // RARE EDGE CASE: If you ally with a city-state, you may reveal more map that includes ANOTHER civ!
+         // So if we don't lock this list, we may later discover that there are more known civs, concurrent modification exception!
+-        val knownCityStates = civ.getKnownCivs().filter { it.isCityState && MotivationToAttackAutomation.hasAtLeastMotivationToAttack(civ, it, 0f) <= 0 }.toList()
++        val knownCityStates = peacefulCityStates(civ)
+ 
+         // canBeMarriedBy checks actual cost, but it can't be below 500*speedmodifier, and the later check is expensive
+         if (civ.gold >= 330 && civ.getHappiness() > 0 && civ.hasUnique(UniqueType.CityStateCanBeBoughtForGold)) {
+@@ -53,10 +104,7 @@ object UseGoldAutomation {
+         }
+ 
+         if (civ.gold < 500 || knownCityStates.none()) return // skip checks if tryGainInfluence will bail anyway
+-        val cityState = knownCityStates
+-            .filter { it.allyCiv != civ }
+-            .associateWith { NextTurnAutomation.valueCityStateAlliance(civ, it, true) }
+-            .maxByOrNull { it.value }?.takeIf { it.value > 0 }?.key
++        val cityState = favouriteCityState(civ, knownCityStates)
+         if (cityState != null) {
+             tryGainInfluence(civ, cityState)
+         }
+@@ -162,13 +210,17 @@ object UseGoldAutomation {
+         return (hasNaturalWonder() || hasLuxury() || hasHighYields())
+     }
+ 
+-    private fun tryGainInfluence(civInfo: Civilization, cityState: Civilization) {
+-        if (civInfo.gold < 500) return // Save up, giving 500 gold in one go typically grants +5 influence compared to giving 2×250 gold
++    private fun wantsToGift(civInfo: Civilization, cityState: Civilization): Boolean {
+         val influence = cityState.getDiplomacyManager(civInfo)!!.getInfluence()
+         val stopSpending =  influence > 60 + 2 * NextTurnAutomation.valueCityStateAlliance(civInfo, cityState, true)
+         // Don't go into a gold gift race: be content with friendship for cheap, or use the gold on more productive uses,
+         // for example upgrading an army to conquer the player who's contesting our city states
+-        if (influence < 10 || stopSpending) return
++        return influence >= 10 && !stopSpending
++    }
++
++    private fun tryGainInfluence(civInfo: Civilization, cityState: Civilization) {
++        if (civInfo.gold < 500) return // Save up, giving 500 gold in one go typically grants +5 influence compared to giving 2×250 gold
++        if (!wantsToGift(civInfo, cityState)) return
+         // Only make an investment if we got our Pledge to Protect influence at the highest level
+         if (civInfo.gold >= 1000) cityState.cityStateFunctions.receiveGoldGift(civInfo, 1000)
+         else cityState.cityStateFunctions.receiveGoldGift(civInfo, 500)
 diff --git a/core/src/com/unciv/logic/automation/unit/AirUnitAutomation.kt b/core/src/com/unciv/logic/automation/unit/AirUnitAutomation.kt
 index 36b7bad9efabe9f1003a6926752bf54387ac2d4e..f6153246df57a4d285ba91e687b629c3fb7e7465 100644
 --- a/core/src/com/unciv/logic/automation/unit/AirUnitAutomation.kt
@@ -1859,6 +2124,111 @@ index baf442ccf5ed3dd39622a724e6aeaba73a545294..b5cf7c8a6924174bfdf5f2d001bf3b79
              goldenAgeAction.action?.invoke()
              return
          }
+diff --git a/core/src/com/unciv/logic/automation/unit/EspionageAutomation.kt b/core/src/com/unciv/logic/automation/unit/EspionageAutomation.kt
+index 1ae804801956cffb3b8502de97d8e7cc3a7e0fd1..ce65139deeba2148e00ac3d0b7ceecbfc1cc3e20 100644
+--- a/core/src/com/unciv/logic/automation/unit/EspionageAutomation.kt
++++ b/core/src/com/unciv/logic/automation/unit/EspionageAutomation.kt
+@@ -1,5 +1,6 @@
+ package com.unciv.logic.automation.unit
+ 
++import com.unciv.logic.city.City
+ import com.unciv.logic.civilization.Civilization
+ import com.unciv.logic.civilization.diplomacy.RelationshipLevel
+ import com.unciv.models.Spy
+@@ -22,6 +23,27 @@ class EspionageAutomation(val civInfo: Civilization) {
+         civInfo.getKnownCivs().filter { otherCiv -> otherCiv.isMinorCiv() && otherCiv.knows(civInfo) && !civInfo.isAtWarWith(otherCiv) }.toList()
+     }
+ 
++    /** RL: dove [automateSpies] manderebbe la spia libera [spy] in questo momento; null = resta dov'è. */
++    fun rlDestination(spy: Spy): City? {
++        val spies = civInfo.espionageManager.spyList
++        val action = Random(spies.size + spies.indexOf(spy) + civInfo.gameInfo.turns).nextInt(10)
++        val capital = civInfo.getCapital()
++        if (capital != null && spies.none { it.getCityOrNull() == capital }) return capital
++        return (if (action <= 7) techTarget(spy) else null) ?: (if (action <= 9) electionTarget(spy) else null) ?: homeTarget(spy)
++            ?: civInfo.gameInfo.getCities().filter { spy.canMoveTo(it) }.maxByOrNull { it.cityStats.currentCityStats.science }
++    }
++
++    /** RL: [automateSpies] tenterebbe un colpo di stato con [spy]? */
++    fun rlWouldStageCoup(spy: Spy): Boolean {
++        if (!spy.canDoCoup() || spy.getCoupChanceOfSuccess(false) < .7) return false
++        val allyCiv = spy.getCity().civ.allyCiv
++        // Don't coup city-states whose allies are out friends
++        if (allyCiv != null && civInfo.getDiplomacyManager(allyCiv)?.isRelationshipLevelGE(RelationshipLevel.Friend) == true) return false
++        val spies = civInfo.espionageManager.spyList
++        val randomSeed = spies.size + spies.indexOf(spy) + civInfo.gameInfo.turns
++        return Random(randomSeed).nextInt(100) < 20
++    }
++
+     fun automateSpies() {
+         val spies = civInfo.espionageManager.spyList
+         val spiesToMove = spies.filter { it.isAlive() && !it.isDoingWork() }
+@@ -59,48 +81,43 @@ class EspionageAutomation(val civInfo: Civilization) {
+      */
+     private fun automateSpyStealTech(spy: Spy): Boolean {
+         if (civsToStealFrom.isEmpty()) return false
+-        // We want to move the spy to the city with the highest science generation
+-        // Players can't usually figure this out so lets do highest population instead
+-        val cityToMoveTo = getCivsToStealFromSorted.first().cities.filter { spy.canMoveTo(it) }
+-            .maxByOrNull { it.population.population }
++        val cityToMoveTo = techTarget(spy)
+         spy.moveTo(cityToMoveTo)
+         return cityToMoveTo != null
+     }
+ 
++    // We want to move the spy to the city with the highest science generation
++    // Players can't usually figure this out so lets do highest population instead
++    private fun techTarget(spy: Spy): City? = getCivsToStealFromSorted.firstOrNull()?.cities?.filter { spy.canMoveTo(it) }
++        ?.maxByOrNull { it.population.population }
++
+     /**
+      * Moves the spy to a random city-state
+      */
+     private fun automateSpyRigElection(spy: Spy): Boolean {
+-        val cityToMoveTo = cityStatesToRig.flatMap { it.cities }
+-            .filter { !it.isBeingRazed && spy.canMoveTo(it)
+-                    && (it.civ.getDiplomacyManager(civInfo)!!.getInfluence() < 150 || it.civ.allyCiv != civInfo) }
+-            .maxByOrNull { it.civ.getDiplomacyManager(civInfo)!!.getInfluence() }
++        val cityToMoveTo = electionTarget(spy)
+         spy.moveTo(cityToMoveTo)
+         return cityToMoveTo != null
+     }
+-    
+-    
++
++    private fun electionTarget(spy: Spy): City? = cityStatesToRig.flatMap { it.cities }
++        .filter { !it.isBeingRazed && spy.canMoveTo(it)
++                && (it.civ.getDiplomacyManager(civInfo)!!.getInfluence() < 150 || it.civ.allyCiv != civInfo) }
++        .maxByOrNull { it.civ.getDiplomacyManager(civInfo)!!.getInfluence() }
++
++    private fun homeTarget(spy: Spy): City? = civInfo.cities.filter { spy.canMoveTo(it) }
++        .maxByOrNull { it.cityStats.currentCityStats.science }
+ 
+     /**
+      * Moves the spy to a random city of ours
+      */
+     private fun automateSpyCounterInteligence(spy: Spy): Boolean {
+-        val cityToMoveTo = civInfo.cities.filter { spy.canMoveTo(it) }
+-            .maxByOrNull { it.cityStats.currentCityStats.science }
+-        if (cityToMoveTo == null) return false
++        val cityToMoveTo = homeTarget(spy) ?: return false
+         spy.moveTo(cityToMoveTo)
+         return true
+     }
+ 
+     private fun checkIfShouldStageCoup(spy: Spy) {
+-        if (!spy.canDoCoup()) return
+-        if (spy.getCoupChanceOfSuccess(false) < .7) return
+-        val allyCiv = spy.getCity().civ.allyCiv
+-        // Don't coup city-states whose allies are out friends
+-        if (allyCiv != null && civInfo.getDiplomacyManager(allyCiv)?.isRelationshipLevelGE(RelationshipLevel.Friend) == true) return
+-        val spies = civInfo.espionageManager.spyList
+-        val randomSeed = spies.size + spies.indexOf(spy) + civInfo.gameInfo.turns
+-        val randomAction = Random(randomSeed).nextInt(100)
+-        if (randomAction < 20) spy.setAction(SpyAction.Coup, 1)
++        if (rlWouldStageCoup(spy)) spy.setAction(SpyAction.Coup, 1)
+     }
+ }
 diff --git a/core/src/com/unciv/logic/automation/unit/ReligiousUnitAutomation.kt b/core/src/com/unciv/logic/automation/unit/ReligiousUnitAutomation.kt
 index 6eebf17570044d55f26812c67696a7392481468a..7b8c1a6a24acecd094caaa2b5e698300b0044ea1 100644
 --- a/core/src/com/unciv/logic/automation/unit/ReligiousUnitAutomation.kt
@@ -2104,7 +2474,7 @@ index b180f28657b46b968ee16639302193411444ea9e..102efabb0119c670de411f287dff3a2e
      }
  
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index f699e930957e043e7c8f60d2d7a37400d4e88d15..685e3e5cac71538984c3575c4f73f084b9b2c2b5 100644
+index f699e930957e043e7c8f60d2d7a37400d4e88d15..2fe595fb4253a1483924e086218abb96cd8703cb 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -2115,20 +2485,22 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..685e3e5cac71538984c3575c4f73f084
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -35,9 +36,424 @@ import kotlin.system.exitProcess
+@@ -35,9 +36,426 @@ import kotlin.system.exitProcess
  
  internal object DesktopLauncher {
  
-+    /** RL: duello India (Human) vs [opponent] (AI) su mappa piccola, con tutte le condizioni di vittoria attive. */
-+    /** RL: partita nuova. Nei nomi gli spazi arrivano come "_"; [opponents] separati da virgola. */
++    /** RL: partita nuova. Nei nomi gli spazi arrivano come "_"; [opponents] separati da virgola.
++     *  [cityStates]: partita completa con quel numero di città-stato, barbari e spie; null = nessuno dei tre. */
 +    private fun newDuel(difficultyName: String, mapSeed: Long, opponents: String, nation: String = "India",
-+                        mapType: String = com.unciv.logic.map.MapType.pangaea, mapSizeName: String = "Tiny"): com.unciv.logic.GameInfo {
++                        mapType: String = com.unciv.logic.map.MapType.pangaea, mapSizeName: String = "Tiny",
++                        cityStates: Int? = null): com.unciv.logic.GameInfo {
 +        val params = com.unciv.models.metadata.GameParameters().apply {
 +            difficulty = difficultyName
-+            numberOfCityStates = 0
-+            minNumberOfCityStates = 0
-+            maxNumberOfCityStates = 0
-+            noBarbarians = true
++            numberOfCityStates = cityStates ?: 0
++            minNumberOfCityStates = numberOfCityStates
++            maxNumberOfCityStates = numberOfCityStates
++            noBarbarians = cityStates == null
++            espionageEnabled = cityStates != null
 +            players = arrayListOf(
 +                com.unciv.models.metadata.Player(nation.replace('_', ' '), com.unciv.logic.civilization.PlayerType.Human)
 +            )
@@ -2232,11 +2604,11 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..685e3e5cac71538984c3575c4f73f084
 +                                println("V " + RlSession.vocabulary(com.unciv.models.ruleset.RulesetCache[com.unciv.models.metadata.GameParameters().baseRuleset]!!))
 +                                System.out.flush()
 +                            } else if (trimmed.startsWith("play ")) {
-+                                // play <difficulty> <seed> <opponent> <maxTurns> <tipi|-> [turni tra istantanee] [nazione tipoMappa dimensione] → vedi RlSession
++                                // play <difficulty> <seed> <opponent> <maxTurns> <tipi|-> [turni tra istantanee] [nazione tipoMappa dimensione [cittàStato]] → vedi RlSession
 +                                try {
 +                                    val parts = trimmed.split(" ")
 +                                    val types = if (parts[5] == "-") emptySet() else parts[5].split(",").toSet()
-+                                    val newGame = if (parts.size > 9) newDuel(parts[1], parts[2].toLong(), parts[3], parts[7], parts[8], parts[9])
++                                    val newGame = if (parts.size > 9) newDuel(parts[1], parts[2].toLong(), parts[3], parts[7], parts[8], parts[9], parts.getOrNull(10)?.toInt())
 +                                        else newDuel(parts[1], parts[2].toLong(), parts[3])
 +                                    RlSession(newGame, types, reader, parts.getOrNull(6)?.toInt() ?: 0).play(parts[4].toInt())
 +                                } catch (e: Throwable) {
@@ -2542,7 +2914,7 @@ index f699e930957e043e7c8f60d2d7a37400d4e88d15..685e3e5cac71538984c3575c4f73f084
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..a680276295a48de66f7f9ca9d5eb8e8b0b841512
+index 0000000000000000000000000000000000000000..33b9d6faf9d75d94a55161e2129e7c1392c3d8f1
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
 @@ -0,0 +1,303 @@
@@ -2682,7 +3054,7 @@ index 0000000000000000000000000000000000000000..a680276295a48de66f7f9ca9d5eb8e8b
 +    /** Stato completo per chi guarda: non passa all'agente, che vede solo ciò che è in [describe]. */
 +    private fun snapshot(civ: Civilization) {
 +        val opponent = mainRival(civ)
-+        fun side(owner: Civilization?) = if (owner == null) 0 else if (owner == civ) 1 else if (owner.isMajorCiv()) 2 else 0
++        fun side(owner: Civilization?) = if (owner == null) 0 else if (owner == civ) 1 else if (owner.isMajorCiv()) 2 else 3
 +        val shown = listOf("Forest", "Jungle", "Hill")
 +        val tiles = game.tileMap.values.map { tile ->
 +            val terrain = shown.firstOrNull { it in tile.terrainFeatures } ?: tile.baseTerrain
@@ -2691,7 +3063,7 @@ index 0000000000000000000000000000000000000000..a680276295a48de66f7f9ca9d5eb8e8b
 +            "[${tile.position.x.toInt()},${tile.position.y.toInt()},${quote(terrain)},${side(tile.getOwner())}," +
 +                "${quote(military?.name ?: "")},${side(military?.civ)},${quote(civilian?.name ?: "")},${side(civilian?.civ)}]"
 +        }
-+        val cities = game.civilizations.filter { it.isMajorCiv() }.flatMap { it.cities }.map {
++        val cities = game.civilizations.flatMap { it.cities }.map {
 +            "[${it.location.x.toInt()},${it.location.y.toInt()},${quote(it.name)},${it.population.population},${side(it.civ)},${it.isCapital()}]"
 +        }
 +        println("M {\"turn\":${game.turns},\"war\":${rivals(civ).any { civ.knows(it) && civ.isAtWarWith(it) }}," +
@@ -2809,7 +3181,7 @@ index 0000000000000000000000000000000000000000..a680276295a48de66f7f9ca9d5eb8e8b
 +    private fun nearbyUnits(city: City, own: Boolean): Int {
 +        return city.getCenterTile().getTilesInDistance(4).count { tile ->
 +            val owner = tile.militaryUnit?.civ ?: return@count false
-+            if (own) owner == city.civ else owner != city.civ && owner.isMajorCiv() && tile.isVisible(city.civ)
++            if (own) owner == city.civ else owner != city.civ && (owner.isMajorCiv() || owner.isBarbarian) && tile.isVisible(city.civ)
 +        }
 +    }
 +

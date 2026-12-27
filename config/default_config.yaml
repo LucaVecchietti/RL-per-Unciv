@@ -113,17 +113,18 @@ decision:
   record_seeds_start: 1000000     # registrazione: mappe disgiunte da valutazione (1..) e RL
   record_round_seeds: 10000       # mappe riservate a ogni giro di registrazione
   eval_seeds_start: 1
-  record_limits: {unit: 1000, govern: 1000}     # decisioni conservate per partita (le unità ne prendono migliaia)
+  record_limits: {unit: 1000, govern: 1000, minor: 1000}     # decisioni conservate per partita (le unità ne prendono migliaia)
   data_dir: "logs/decisions"      # partite registrate (non versionate)
   save_dir: "models/checkpoints/decision"
   scenarios:                      # partite varie: civiltà, numero di avversari, tipo e dimensione della mappa
     salt: 48                      # cambia l'associazione seed -> scenario
-    sizes:                        # peso nell'estrazione e numero di avversari (minimo, massimo)
-      Tiny: {weight: 4, opponents: [1, 2]}
-      Small: {weight: 3, opponents: [2, 4]}
-      Medium: {weight: 2, opponents: [3, 6]}
-      Large: {weight: 0.5, opponents: [5, 8]}
-      Huge: {weight: 0.5, opponents: [7, 11]}
+    minor_powers: false           # true = partita completa, con città-stato, barbari e spie
+    sizes:                        # peso nell'estrazione e numero di avversari (minimo, massimo), città-stato
+      Tiny: {weight: 4, opponents: [1, 2], city_states: 4}
+      Small: {weight: 3, opponents: [2, 4], city_states: 6}
+      Medium: {weight: 2, opponents: [3, 6], city_states: 8}
+      Large: {weight: 0.5, opponents: [5, 8], city_states: 12}
+      Huge: {weight: 0.5, opponents: [7, 11], city_states: 16}
     map_types: ["Perlin", "Pangaea", "Continent and Islands", "Two Continents", "Three Continents", "Four Corners",
                 "Archipelago", "Fractal", "Inner Sea", "Lakes", "Small Continents"]
     nations: ["Babylon", "China", "Egypt", "England", "France", "Russia", "Rome", "Arabia", "America", "Japan", "India",
