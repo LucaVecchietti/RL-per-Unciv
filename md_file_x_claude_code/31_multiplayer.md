@@ -46,6 +46,9 @@ L'agente si aggancia come nei duelli: `civ.rlDecider`, poi `TurnManager(civ).aut
 Verifica della partita completa → H1 → velocità Quick/Epic/Marathon, vittoria a tempo e partite fino a 1500 turni → H3 → H2 → H4 → H5 →
 punti deboli (mappe grandi, dominio, difficoltà) → azioni residue.
 
+**Nuovo vincolo (27/12):** la partita online in corso ora è salvata dalla versione **5.0.9** (compatibilità 4, come la 4.20.8). Prima di giocarci
+va portata la patch anche alla versione usata dai giocatori; la 4.20.8 resta utile solo come passo intermedio.
+
 **H1, stato:** patch applicata al sorgente 4.20.8-patch1 in `unciv/Unciv-4.20.8` (4 conflitti risolti), salvata in
 `engine/unciv-rl-4.20.8.patch` (base: tag `4.20.8-patch1`), compilata in `unciv/Unciv-4.20.8.jar`. Due partite complete giocate senza errori.
 Manca la prova sui salvataggi dell'utente: serve il comando `playturn` (H2).
