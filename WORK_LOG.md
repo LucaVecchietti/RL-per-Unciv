@@ -157,7 +157,13 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - RL a 8 reti fermato di nuovo per memoria dopo 5 cicli (320 partite, 45,9% vinte): `rl.max_decisions` da 1000 a 500 e ripresa alle 18:41 dal quinto ciclo.
 - **Motore 4.20.8-patch1** (versione dell'utente) con le nostre modifiche: `engine/unciv-rl-4.20.8.patch`, jar `unciv/Unciv-4.20.8.jar`; due partite di prova senza errori. L'addestramento usa ancora il motore 4.20.3.
 - **Corretto**: se la JVM muore mentre scrive, la riga tronca faceva fallire tutto l'RL (`JSONDecodeError`); ora la partita viene ritentata (`decision_game.py`, test aggiunto, suite 258). Causa della morte della JVM non nota (nessun `hs_err`). Ripresa dal sesto ciclo.
-- TODO: leggere `completo`; mappe grandi; azioni residue (File 30).
+- **Motore 5.0.10-patch1** (scelto dall'utente per tutti i giocatori): `engine/unciv-rl-5.0.10.patch`, jar `unciv/Unciv-5.0.10.jar`. 52 conflitti in 14 file: l'AI integrata
+  è in gran parte riscritta e lavora tramite `view/MapUnitView`, dove ora stanno gli agganci delle unità. Due partite complete con l'agente concluse, entrambe perse;
+  una con i suggerimenti dell'AI integrata interrotta da un difetto dello script di prova (suggerimento assente, -1), non del motore.
+- Le reti scartano le opzioni che non conoscono (`DecisionPolicy.choose`, test aggiunto): nella 5.0 ci sono "God of Craftsmen" e la produzione "Food". Suite: 259 passati.
+- RL sul motore 4.20.3 interrotto alle 19:40 e **non ripreso**: si gioca sulla 5.0.10. Ultime reti salvate in `vecchio_*.pt`; `completo` non verrà misurato sul motore vecchio.
+- In corso: `governo_510` e `maestro_510` (60 partite varie ciascuno) sul motore 5.0.10, per decidere da dove ripartire con l'addestramento.
+- TODO: leggere `governo_510`/`maestro_510`; estendere il vocabolario delle reti; RL sulla 5.0.10; mappe grandi; azioni residue (File 30).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

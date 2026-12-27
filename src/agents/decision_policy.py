@@ -331,11 +331,22 @@ class DecisionPolicy(nn.Module):
 
     @torch.no_grad()
     def choose(self, decision: dict, sample: bool = False) -> int:
-        """Indice dell'opzione scelta (la migliore, oppure estratta secondo le probabilità)."""
+        """
+        Indice dell'opzione scelta (la migliore, oppure estratta secondo le probabilità).
+
+        Le opzioni che la rete non ha mai conosciuto (altra versione del gioco, mod) sono scartate; se non ne resta
+        nessuna vale il suggerimento dell'automazione.
+        """
+        options = decision["options"]
+        known = [i for i, option in enumerate(options) if option[0] in self.encoder.index]
+        if not known:
+            return max(decision["teacher"], 0)
+        if len(known) < len(options):
+            decision = {**decision, "options": [options[i] for i in known]}
         logits, _ = self(*collate([self.encoder.encode(decision)]))
         if sample:
-            return int(torch.distributions.Categorical(logits=logits[0]).sample())
-        return int(logits[0].argmax())
+            return known[int(torch.distributions.Categorical(logits=logits[0]).sample())]
+        return known[int(logits[0].argmax())]
 
     def extended(self, vocabulary: dict) -> "DecisionPolicy":
         """

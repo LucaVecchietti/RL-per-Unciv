@@ -49,7 +49,10 @@ punti deboli (mappe grandi, dominio, difficoltà) → azioni residue.
 **Nuovo vincolo (27/12):** la partita online in corso ora è salvata dalla versione **5.0.9** (compatibilità 4, come la 4.20.8). Prima di giocarci
 va portata la patch anche alla versione usata dai giocatori; la 4.20.8 resta utile solo come passo intermedio.
 
-**H1, stato:** patch applicata al sorgente 4.20.8-patch1 in `unciv/Unciv-4.20.8` (4 conflitti risolti), salvata in
+**Versione decisa (27/12): 5.0.10-patch1 per tutti i giocatori.** Patch in `engine/unciv-rl-5.0.10.patch` (base: tag `5.0.10-patch1`), sorgenti in
+`unciv/Unciv-5.0.10`, jar `unciv/Unciv-5.0.10.jar`; partite complete giocate fino alla fine. Manca la prova su una copia della partita dell'utente (H2).
+
+**H1 sulla 4.20.8 (passo intermedio, superato):** patch applicata al sorgente 4.20.8-patch1 in `unciv/Unciv-4.20.8` (4 conflitti risolti), salvata in
 `engine/unciv-rl-4.20.8.patch` (base: tag `4.20.8-patch1`), compilata in `unciv/Unciv-4.20.8.jar`. Due partite complete giocate senza errori.
 Manca la prova sui salvataggi dell'utente: serve il comando `playturn` (H2).
 

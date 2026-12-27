@@ -4,6 +4,8 @@
 
 - `BASE_COMMIT`: commit di [yairm210/Unciv](https://github.com/yairm210/Unciv) da cui partire (4.20.3).
 - `unciv-rl.patch`: le nostre modifiche. Unciv è distribuito con licenza MPL 2.0, che vale anche per questi file.
+- `unciv-rl-5.0.10.patch`: le stesse modifiche per la **5.0.10-patch1**, la versione usata online (base: tag `5.0.10-patch1`; sorgenti in `unciv/Unciv-5.0.10`).
+- `unciv-rl-4.20.8.patch`: come sopra per la 4.20.8-patch1, passo intermedio.
 - `save_patch.sh`: rigenera la patch e verifica che ricostruisca i sorgenti. **Da eseguire dopo ogni modifica al motore.**
 
 ## Ricostruire da zero (Git Bash, dalla cartella del progetto)
