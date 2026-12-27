@@ -50,6 +50,7 @@ cambiare forma. Conseguenza: serve una policy personalizzata, non la `MlpPolicy`
 | E | Grandi personaggi e religione | uso dei grandi personaggi, credenze, diffusione della fede, eresie |
 | F | Diplomazia | guerra, pace, scambi, amicizia, patti, richieste, città-stato, voto diplomatico |
 | G | Spionaggio | spostamento e missioni delle spie |
+| H | Multiplayer | giocare i turni al posto dell'utente nelle partite online (File 31) |
 
 Città-stato, barbari e spionaggio, oggi spenti nei duelli, si attivano con le tappe F e G.
 

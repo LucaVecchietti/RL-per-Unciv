@@ -153,6 +153,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
   I risultati precedenti non sono confrontabili con quelli delle partite complete.
 - In corso: 150 partite di registrazione di `minor`, imitazione, RL congiunto a 8 reti fino a mezzanotte, poi `completo`, `governo_completo`, `maestro_completo` (240 partite ciascuno).
 - Registrazione di `minor` fermata a 144 partite per memoria scarsa (16 GB, con altri programmi aperti): `workers` da 3 a 2 e ripresa alle 15:59.
+- **Piano esteso (File 31, tappa H)**: l'agente giocherà al posto dell'utente nel multiplayer. Ostacoli trovati: versione 4.20.8 contro 4.20.3, mod sconosciute alle reti, avversari umani. Nessun codice ancora.
 - TODO: leggere `completo`; mappe grandi; azioni residue (File 30).
 
 ### Motore versionato

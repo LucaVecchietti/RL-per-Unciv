@@ -1,0 +1,45 @@
+# File 31 — Tappa H: l'agente gioca al posto dell'utente nel multiplayer
+
+## Obiettivo (chiesto dall'utente il 2026-12-27)
+Nelle partite multiplayer online l'agente gioca i turni dell'utente: scarica la partita, gioca il turno, la rimanda al server.
+Si parte dopo l'esito delle verifiche sulla partita completa (File 30).
+
+## Come funziona il multiplayer di Unciv
+La partita è un file sul server (quello predefinito o uno proprio). Chi è di turno lo scarica, gioca e lo ricarica, seguito da un'anteprima.
+Il motore ha già tutto: `MultiplayerServer.downloadGame`, `GameInfo.isUsersTurn`, `GameInfo.nextTurn`, `MultiplayerServer.uploadGame`.
+L'agente si aggancia come nei duelli: `civ.rlDecider`, poi `TurnManager(civ).automateTurn()` (`RlSession.play`), ma per **un solo turno**.
+
+## Differenze rispetto alle partite di addestramento
+| Tema | Addestramento | Partite reali dell'utente | Conseguenza |
+|---|---|---|---|
+| Versione | motore 4.20.3 | Unciv 4.20.8-patch1 | portare la patch sulla versione dell'utente, in un jar separato |
+| Regole | gioco base | anche con mod (Yet Another Civilization Mod: centinaia di nomi nuovi tra unità, edifici e nazioni) | le reti non conoscono quei nomi: vedi H3 |
+| Avversari | solo AI | più persone, oltre alle AI | comportamento verso le persone mai addestrato né misurato |
+| Durata | 500 turni, velocità normale | fino a 1500 turni, vittoria a tempo, anche velocità Epic | da provare; eventuale addestramento dedicato |
+| Inizio | dal turno 0 | anche a partita avviata | l'agente eredita città ed esercito non suoi |
+
+## Tappe
+- **H1 — Versione.** Portare `engine/unciv-rl.patch` sulla 4.20.8. Fatto quando un salvataggio dell'utente si apre, gioca un turno, si salva e si
+  riapre nella 4.20.8 originale. Il jar dell'addestramento non cambia finché non è verificato che i risultati restano uguali.
+- **H2 — Un turno su una copia.** Comando `playturn <file in> <file out> <nazione>` nel motore e script Python `play_multiplayer.py` che carica le reti.
+  Lavora solo su **copie locali**. Verifiche: cambia solo ciò che la civiltà dell'utente può cambiare, il turno passa al giocatore giusto,
+  le proposte ad altre persone arrivano come offerte normali e non si ripetono a ogni turno.
+- **H3 — Mod.** Prima misura: quante opzioni sconosciute alle reti compaiono per turno. Per una scelta con opzioni sconosciute decide l'AI integrata
+  (supplente), così l'agente non sceglie a caso. Poi, se serve, addestramento anche con la mod attiva.
+- **H4 — Server.** Scaricare e ricaricare davvero, provato prima in una **partita di prova** creata apposta. Prima dell'invio: copia di sicurezza,
+  controllo che la partita sul server non sia cambiata nel frattempo e che sia ancora il turno dell'utente. In caso di dubbio non si invia nulla.
+- **H5 — Uso quotidiano.** Due modi, scelti in `config/default_config.yaml`:
+  - `review` (predefinito): gioca il turno, mostra un riassunto delle mosse e invia solo dopo l'ok dell'utente;
+  - `auto`: controlla a intervalli se è il turno dell'utente, gioca e invia da solo. Solo per le partite elencate.
+  Un turno, le mosse e lo stato si vedono nella dashboard.
+
+## Regole di sicurezza
+- Un turno inviato **non si può annullare**: nessun invio a una partita reale senza il consenso dell'utente per quella partita.
+- Limiti diplomatici per partita: civiltà a cui non dichiarare mai guerra e accordi da lasciare all'utente (alleanze con amici).
+- ID utente e password del server si leggono dalle impostazioni locali di Unciv: mai in log, repository o dashboard.
+- Mentre l'agente gioca un turno, l'utente non deve giocarlo in Unciv: vale l'ultimo invio e l'altro va perso.
+- Gli altri giocatori dovrebbero sapere che gioca un'AI, ed essere d'accordo: decide l'utente, ma va chiarito prima di H5.
+
+## Criterio di adozione
+Su copie di partite reali, con e senza mod: almeno 50 turni consecutivi senza errori, e nelle partite simulate con le stesse regole
+un risultato non peggiore dell'AI integrata oltre il rumore. Contro persone vere non c'è modo di misurare la forza in anticipo.
