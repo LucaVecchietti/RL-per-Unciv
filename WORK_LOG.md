@@ -132,7 +132,11 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Dove perdono le unità: le vittorie per dominio scendono da 46 a 20, le altre salgono da 100 a 109. Sulle partite di verifica la rete copia il maestro quasi sempre (civili 100%; attacchi 93-99%, spostamenti di mischia 95%, navi 90%). Causa non ancora dimostrata: piccoli errori dei soldati, promozioni, oppure ciò che il motore coordina fuori dall'elenco di opzioni.
 - In corso nella notte: RL congiunto dei 6 ambiti su partite varie (360 minuti), poi `tutto_vari`, `gestione3_vari`, `unita2_vari`, `tutto_200`.
 - RL congiunto fermato da Claude Code per memoria scarsa dopo 2 cicli (34% e 39% di vittorie), ripreso dall'ultimo salvataggio. Cause: le 64 partite del ciclo precedente restavano in RAM durante il successivo (ora liberate) e ogni decisione restava completa fino a fine partita (`DecisionGame.play(keep=...)` la riduce o la scarta subito). Suite: 254 verdi.
-- TODO: leggere `tutto_vari` e `tutto_200`; se il dominio resta basso, provare `army` e `unit` separati.
+- **Esito dell'RL congiunto (21 cicli, 1344 partite varie): `tutto_vari` 59 vinte su 120, ADOTTATO come agente ufficiale** (`tutto_{civ,city,buy,manage,army,unit}.pt`). Differenze appaiate: +24,2 punti sul maestro (errore standard 5,6), +8,3 sulla partenza `unita2_vari` (5,7), +8,3 su `gestione3_vari` (4,7), +5,8 su `acquisti_vari` (5,5): solo la prima è fuori dal caso.
+- Nel duello fisso `tutto_200` 135 su 200: -7,0 rispetto a `acquisti_200` (4,3), +18,5 sul maestro (4,7). Adottato lo stesso perché l'obiettivo sono le partite varie.
+- Le vittorie per dominio quasi spariscono (46 con `gestione3_200`, 5 con `tutto_200`), quelle culturali salgono da 19 a 54. Mappe grandi ancora deboli: Large 1 su 11, Huge 1 su 5.
+- In corso: altro RL congiunto fino alle 12:30, poi `tutto2_vari` e `tutto_vari` su 240 partite.
+- TODO: leggere `tutto2_vari`; dare all'agente ciò che resta al motore (religione, diplomazia, spie, azioni residue delle unità).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
