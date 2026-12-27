@@ -152,6 +152,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **Partita completa ATTIVATA**: `minor_powers: true` e nuovo `Unciv-decisions.jar` (precedente: `unciv/Unciv-decisions-prima-delle-citta-stato.jar`). Suite: 257 passati.
   I risultati precedenti non sono confrontabili con quelli delle partite complete.
 - In corso: 150 partite di registrazione di `minor`, imitazione, RL congiunto a 8 reti fino a mezzanotte, poi `completo`, `governo_completo`, `maestro_completo` (240 partite ciascuno).
+- Registrazione di `minor` fermata a 144 partite per memoria scarsa (16 GB, con altri programmi aperti): `workers` da 3 a 2 e ripresa alle 15:59.
 - TODO: leggere `completo`; mappe grandi; azioni residue (File 30).
 
 ### Motore versionato
