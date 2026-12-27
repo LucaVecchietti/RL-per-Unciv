@@ -165,7 +165,10 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - In corso: `governo_510` e `maestro_510` (60 partite varie ciascuno) sul motore 5.0.10, per decidere da dove ripartire con l'addestramento.
 - Misura fermata due volte da una riga del motore illeggibile (`JSONDecodeError`), non riprodotta in 5 partite: causa ignota, forse la stessa delle 19:10. Ora la riga viene
   mostrata e la partita ritentata (`DecisionGame._parse`, test aggiunto). Le partite già giocate sono state conservate.
-- TODO: leggere `governo_510`/`maestro_510`; estendere il vocabolario delle reti; RL sulla 5.0.10; mappe grandi; azioni residue (File 30).
+- **Esito sulla 5.0.10** (60 partite varie): `governo_510` 19 vinte, `maestro_510` 15; +6,7 punti, errore standard 7,5: vantaggio non dimostrato sul motore nuovo.
+- `decision.jar_path` ora è `unciv/Unciv-5.0.10.jar`. "God of Craftsman" rinominata "God of Craftsmen" nelle reti `govern` (copie originali `*_nomi420.pt`); "Food" non è disponibile nel gioco base.
+- In corso: RL a 8 reti sulla 5.0.10 da `vecchio_*` fino alle 7:00 del 28/12, poi `nuovo_510`, `governo_510`, `maestro_510` (240 partite ciascuno).
+- TODO: leggere `nuovo_510`; comando `playturn` (File 31, H2); mappe grandi; azioni residue (File 30).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
