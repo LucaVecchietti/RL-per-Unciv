@@ -3,6 +3,7 @@
 import json
 import subprocess
 import threading
+from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from src.utils.live_view import LiveView
@@ -20,7 +21,13 @@ class DecisionGame:
     """Un processo JVM che gioca partite complete; riavviato da solo se muore."""
 
     def __init__(self, jar_path: str, java_path: str = "java", java_options: Optional[list[str]] = None,
-                 timeout: float = 180, nations: Optional[list[str]] = None) -> None:
+                 timeout: float = 180, nations: Optional[list[str]] = None, folder: Optional[Path] = None) -> None:
+        """
+        Args:
+            folder: cartella di lavoro della JVM, dove il motore cerca le mod (sottocartella `mods`); None = quella corrente.
+        """
+        self._folder = folder
+        jar_path = str(Path(jar_path).resolve()) if folder else jar_path
         self._command = [java_path, *(java_options or []), "-jar", jar_path, "--server"]
         self._timeout = timeout
         self._nations = nations
@@ -28,12 +35,12 @@ class DecisionGame:
         self.slot = 0  # numero della JVM quando se ne usano più insieme
 
     @classmethod
-    def from_config(cls, config: dict) -> "DecisionGame":
-        """Costruisce il gioco dalle sezioni `decision` e `unciv` del config."""
+    def from_config(cls, config: dict, folder: Optional[Path] = None) -> "DecisionGame":
+        """Costruisce il gioco dalle sezioni `decision` e `unciv` del config; per `folder` vedi il costruttore."""
         unciv = config.get("unciv", {})
         return cls(config["decision"]["jar_path"], unciv.get("java_path", "java"),
                    unciv.get("java_options"), config["decision"]["timeout"],
-                   config["decision"].get("scenarios", {}).get("nations"))
+                   config["decision"].get("scenarios", {}).get("nations"), folder)
 
     def vocabulary(self) -> dict:
         """Elenchi stabili del ruleset, più le civiltà del config."""
@@ -72,6 +79,24 @@ class DecisionGame:
                 live.start(seed, difficulty, rival, max_turns, scenario.nation, f"{scenario.map_type}, {scenario.map_size}")
             else:
                 live.start(seed, difficulty, opponent, max_turns)
+        return self._dialogue(choose, live, keep)
+
+    def play_turn(self, source: Path, target: Path, nation: str, types: Iterable[str], choose: Chooser,
+                  keep: Optional[Keeper] = None) -> tuple[list[dict], dict]:
+        """
+        Gioca un solo turno di `nation` nella partita salvata in `source` e scrive il risultato in `target`.
+
+        `source` non viene modificato. Se non è il turno di `nation` solleva EngineError e `target` non viene scritto.
+        Restituisce come `play` (decisioni, esito); nell'esito "next" è la civiltà a cui tocca dopo.
+        """
+        paths = [str(Path(path).resolve()) for path in (source, target)]
+        if any(" " in path for path in paths):
+            raise ValueError("il protocollo del motore non ammette spazi nei percorsi")
+        self._send(f"playturn {paths[0]} {paths[1]} {nation.replace(' ', '_')} {','.join(types)}")
+        return self._dialogue(choose, None, keep)
+
+    def _dialogue(self, choose: Optional[Chooser], live: Optional[LiveView], keep: Optional[Keeper]) -> tuple[list[dict], dict]:
+        """Risponde alle domande del motore fino alla riga di fine."""
         decisions: list[dict] = []
         while True:
             line = self._read(("D ", "Q ", "E ", "M "))
@@ -107,7 +132,7 @@ class DecisionGame:
         self._process = subprocess.Popen(
             self._command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,  # mai PIPE senza lettore: bloccherebbe la JVM
-            text=True, encoding="utf-8", errors="replace", bufsize=1)
+            text=True, encoding="utf-8", errors="replace", bufsize=1, cwd=self._folder)
         self._read(("READY",))
 
     def _send(self, command: str) -> None:

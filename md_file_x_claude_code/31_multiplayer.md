@@ -50,7 +50,11 @@ punti deboli (mappe grandi, dominio, difficoltà) → azioni residue.
 va portata la patch anche alla versione usata dai giocatori; la 4.20.8 resta utile solo come passo intermedio.
 
 **Versione decisa (27/12): 5.0.10-patch1 per tutti i giocatori.** Patch in `engine/unciv-rl-5.0.10.patch` (base: tag `5.0.10-patch1`), sorgenti in
-`unciv/Unciv-5.0.10`, jar `unciv/Unciv-5.0.10.jar`; partite complete giocate fino alla fine. Manca la prova su una copia della partita dell'utente (H2).
+`unciv/Unciv-5.0.10`, jar `unciv/Unciv-5.0.10.jar`; partite complete giocate fino alla fine. Le copie delle partite dell'utente si aprono e avanzano.
+
+**H2, stato (27/12): fatto.** `python play_multiplayer.py partita.sav` gioca un turno su una copia. Su una copia della partita online, mod compresa: 35 turni
+consecutivi senza errori, fino alla vittoria (gli altri umani passavano il turno, quindi non misura la forza). Proposte non ripetute a ogni turno: 15 in 35 turni.
+Il criterio dei 50 turni non è stato raggiunto solo perché la partita è finita prima.
 
 **H1 sulla 4.20.8 (passo intermedio, superato):** patch applicata al sorgente 4.20.8-patch1 in `unciv/Unciv-4.20.8` (4 conflitti risolti), salvata in
 `engine/unciv-rl-4.20.8.patch` (base: tag `4.20.8-patch1`), compilata in `unciv/Unciv-4.20.8.jar`. Due partite complete giocate senza errori.

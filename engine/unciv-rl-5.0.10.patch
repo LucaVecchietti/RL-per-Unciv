@@ -2473,7 +2473,7 @@ index 6b644b9e504f4d8656f72100d43e7f447b344b7d..50d3e547d94714e4997938922404741e
      }
      fun tryMoveToTile(tileView: TileView): Boolean {
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index ccda80c8bc59126edc536cf9349141aaa3536f35..2ad4e9abf18937d5fd968154cd54b2d3ede4b75c 100644
+index ccda80c8bc59126edc536cf9349141aaa3536f35..ad67c4dbace253aa021002a25646ea01d333928f 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -2484,7 +2484,7 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..2ad4e9abf18937d5fd968154cd54b2d3
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -36,9 +37,426 @@ import kotlin.system.exitProcess
+@@ -36,9 +37,440 @@ import kotlin.system.exitProcess
  
  internal object DesktopLauncher {
  
@@ -2601,6 +2601,20 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..2ad4e9abf18937d5fd968154cd54b2d3
 +                                System.out.flush()
 +                            } else if (trimmed == "vocab") {
 +                                println("V " + RlSession.vocabulary(com.unciv.models.ruleset.RulesetCache[com.unciv.models.metadata.GameParameters().baseRuleset]!!))
++                                System.out.flush()
++                            } else if (trimmed.startsWith("playturn ")) {
++                                // playturn <file partita> <file risultato> <nazione> <tipi> → gioca un solo turno, vedi RlSession.playSingleTurn
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val gameInfo = UncivFiles.gameInfoFromString(java.io.File(parts[1]).readText(Charsets.UTF_8))
++                                    RlSession(gameInfo, parts[4].split(",").toSet(), reader).playSingleTurn(parts[3].replace('_', ' ')) {
++                                        // stesso formato con cui il gioco carica le partite sul server
++                                        java.io.File(parts[2]).writeText(UncivFiles.gameInfoToString(gameInfo, forceZip = true, updateChecksum = true), Charsets.UTF_8)
++                                    }
++                                } catch (e: Throwable) {
++                                    e.printStackTrace()
++                                    println("error " + "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' '))
++                                }
 +                                System.out.flush()
 +                            } else if (trimmed.startsWith("play ")) {
 +                                // play <difficulty> <seed> <opponent> <maxTurns> <tipi|-> [turni tra istantanee] [nazione tipoMappa dimensione [cittàStato]] → vedi RlSession
@@ -2913,10 +2927,10 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..2ad4e9abf18937d5fd968154cd54b2d3
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..c81f3d3d2190e903fbc5ee9de17eba1d2f523c3e
+index 0000000000000000000000000000000000000000..de58998517ead68857bfe604e522cd95189fa3eb
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,327 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
@@ -3028,6 +3042,31 @@ index 0000000000000000000000000000000000000000..c81f3d3d2190e903fbc5ee9de17eba1d
 +        return answer.removePrefix("act ").trim().toInt()
 +    }
 +
++    private fun playTurn(civ: Civilization) {
++        civ.playerType = PlayerType.AI
++        try { TurnManager(civ).automateTurn() } finally { civ.playerType = PlayerType.Human }
++    }
++
++    /**
++     * Gioca solo il turno in corso di [nation] in una partita già avviata, poi lo chiude: dopo tocca al prossimo giocatore umano.
++     * Fallisce senza toccare nulla se non è il suo turno. [save] viene chiamata prima di annunciare la fine.
++     */
++    fun playSingleTurn(nation: String, save: () -> Unit) {
++        UncivGame.Current.gameInfo = game
++        val civ = game.currentPlayerCiv
++        check(civ.civName == nation && civ.isHuman()) { "non è il turno di $nation ma di ${civ.civName}" }
++        check(!civ.isDefeated() && game.victoryData == null) { "partita finita per $nation" }
++        val turn = game.turns
++        civ.rlDecider = this
++        try {
++            playTurn(civ)
++            game.nextTurn()
++        } finally { civ.rlDecider = null }
++        save()
++        println("E {\"turn\":$turn,\"next_turn\":${game.turns},\"next\":${quote(game.currentPlayerCiv.civName)}," +
++            "\"winner\":${quote(game.victoryData?.winningCiv ?: "")},\"me\":${ranking(civ)}}")
++    }
++
 +    fun play(maxTurns: Int) {
 +        UncivGame.Current.gameInfo = game
 +        val civ = game.currentPlayerCiv
@@ -3035,8 +3074,7 @@ index 0000000000000000000000000000000000000000..c81f3d3d2190e903fbc5ee9de17eba1d
 +        try {
 +            while (game.turns < maxTurns && game.victoryData == null && !civ.isDefeated()
 +                    && game.civilizations.any { it.isMajorCiv && it != civ && !it.isDefeated() }) {
-+                civ.playerType = PlayerType.AI
-+                try { TurnManager(civ).automateTurn() } finally { civ.playerType = PlayerType.Human }
++                playTurn(civ)
 +                game.nextTurn()
 +                if (liveEvery > 0 && game.turns % liveEvery == 0) snapshot(civ)
 +            }

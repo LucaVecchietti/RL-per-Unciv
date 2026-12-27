@@ -366,5 +366,6 @@ def test_policy_skips_options_it_never_knew() -> None:
     policy = DecisionPolicy(CivEncoder(VOCABULARY), hidden=16, embedding=4).eval()
     known = make_decision(options=(("Pottery", 1), ("Mining", 2)))
     mixed = {**known, "options": [["Novità", 1], *known["options"]]}
-    assert policy.choose(mixed) == policy.choose(known) + 1
+    assert policy.choose({**mixed, "teacher": 1}) == policy.choose({**mixed, "teacher": -1}) == policy.choose(known) + 1
+    assert policy.choose({**mixed, "teacher": 0}) == 0  # l'automazione vuole la novità: decide lei
     assert policy.choose({**known, "options": [["Novità", 1], ["Altra", 2]], "teacher": 1}) == 1

@@ -334,13 +334,14 @@ class DecisionPolicy(nn.Module):
         """
         Indice dell'opzione scelta (la migliore, oppure estratta secondo le probabilità).
 
-        Le opzioni che la rete non ha mai conosciuto (altra versione del gioco, mod) sono scartate; se non ne resta
-        nessuna vale il suggerimento dell'automazione.
+        Le opzioni che la rete non ha mai conosciuto (altra versione del gioco, mod) non può valutarle: se l'automazione
+        ne suggerisce una, o se non ce ne sono altre, vale il suggerimento; altrimenti si sceglie tra quelle conosciute.
         """
         options = decision["options"]
         known = [i for i, option in enumerate(options) if option[0] in self.encoder.index]
-        if not known:
-            return max(decision["teacher"], 0)
+        teacher = max(decision["teacher"], 0)
+        if teacher not in known and (decision["teacher"] >= 0 or not known):
+            return teacher
         if len(known) < len(options):
             decision = {**decision, "options": [options[i] for i in known]}
         logits, _ = self(*collate([self.encoder.encode(decision)]))
