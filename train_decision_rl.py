@@ -151,7 +151,7 @@ if __name__ == "__main__":
         policies[loaded.encoder.domain] = loaded
     game = DecisionGame.from_config(config)
     try:
-        vocabulary = game.vocabulary()
+        vocabulary = game.vocabulary(cfg["scenarios"].get("mod", {}).get("name") if args.varied else None)
     finally:
         game.close()
     policies = {d: p.extended(vocabulary) for d, p in policies.items()}

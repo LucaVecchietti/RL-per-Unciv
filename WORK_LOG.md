@@ -182,7 +182,12 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
   `unciv.agent` il gioco è quello originale. Se l'agente fallisce la partita resta com'era (provato).
 - Provato con la finestra vera in una cartella separata: partita locale, poi partita online di prova (utente fittizio) su uncivserver.xyz: 2 turni giocati, inviati dal gioco e riletti dal server.
   La partita vera non è stata toccata: il primo turno lo gioca l'utente, dopo che tutti sono passati alla 5.0.10-patch1.
-- TODO: leggere `nuovo_510` e scegliere `multiplayer.agent`; mappe grandi; azioni residue (File 30).
+- **Velocità e vittoria a tempo (tappa 4) e mod (tappa 5): PRONTE, non ancora attive.** Correzione: finora tutte le partite erano a velocità *Quick* (predefinita del motore), non normale;
+  anche la partita online dell'utente è Quick, quella azteca è Epic. Nuovi scenari `decision.scenarios.speeds` e `.mod` (assenti nel config: la valutazione di stanotte usa le partite di prima);
+  protocollo `dimensione[/velocità[/mod]]`, `vocab [mod]`; il numero del turno passato alle reti è riportato alla velocità Quick. Motore: `unciv/Unciv-5.0.10-tempi.jar`.
+- Le reti si allargano ai nomi della mod (`DecisionPolicy.extended`): 506 unità e 317 edifici nuovi, ognuno parte uguale alla voce che sostituisce. Mini-addestramento con mod e velocità miste riuscito.
+- Bug del gioco corretto: le unità della mod che regalano scienza verso una tecnologia facevano cadere il motore (`UniqueTriggerActivation`, notifica mancante). Corretto anche nel gioco con il pulsante.
+- TODO: finita la valutazione, attivare `speeds` e `mod` e addestrare; leggere `nuovo_510` e scegliere `multiplayer.agent`; mappe grandi; azioni residue (File 30).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

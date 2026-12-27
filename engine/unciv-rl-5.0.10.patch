@@ -2454,6 +2454,20 @@ index 451c262a5f8c3f928b98da18fe0c33f338f86a0c..2d78a3743bd0ca648cae4a17325cd908
      /**
       * Scales the value to a more meaningful range, where 10 is 2, and 5 is 1, and 0 is 0
       */
+diff --git a/core/src/com/unciv/models/ruleset/unique/UniqueTriggerActivation.kt b/core/src/com/unciv/models/ruleset/unique/UniqueTriggerActivation.kt
+index 28383394461bb254bdb26bdde061a8e14090654e..a2337d7c88bc33f5f51abe9bf734f468d0b66306 100644
+--- a/core/src/com/unciv/models/ruleset/unique/UniqueTriggerActivation.kt
++++ b/core/src/com/unciv/models/ruleset/unique/UniqueTriggerActivation.kt
+@@ -937,7 +937,8 @@ object UniqueTriggerActivation {
+                         "You have gained [$scienceGain] Science towards researching [$tech]"
+                     )
+ 
+-                    civInfo.addNotification(notificationText!!, LocationAction(tile?.position), NotificationCategory.General, NotificationIcon.Science)
++                    if (notificationText != null) // manca quando è un'unità a compiere l'azione
++                        civInfo.addNotification(notificationText, LocationAction(tile?.position), NotificationCategory.General, NotificationIcon.Science)
+ 
+                     true
+                 }
 diff --git a/core/src/com/unciv/ui/screens/worldscreen/WorldScreen.kt b/core/src/com/unciv/ui/screens/worldscreen/WorldScreen.kt
 index b31da0c46accb8539ea77e7ada4d28757ee71441..88ce202fb407a607c1fc5c8fed8d19ef70558d9c 100644
 --- a/core/src/com/unciv/ui/screens/worldscreen/WorldScreen.kt
@@ -2643,7 +2657,7 @@ index 6b644b9e504f4d8656f72100d43e7f447b344b7d..50d3e547d94714e4997938922404741e
      }
      fun tryMoveToTile(tileView: TileView): Boolean {
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index ccda80c8bc59126edc536cf9349141aaa3536f35..a57b5a7dc8426707e8415ca70cf48dd0ffc7b2f5 100644
+index ccda80c8bc59126edc536cf9349141aaa3536f35..9ba4e50fb6fc6d93b7765a69d3cd0511136262a0 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -2654,7 +2668,7 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..a57b5a7dc8426707e8415ca70cf48dd0
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -36,9 +37,453 @@ import kotlin.system.exitProcess
+@@ -36,9 +37,467 @@ import kotlin.system.exitProcess
  
  internal object DesktopLauncher {
  
@@ -2662,7 +2676,7 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..a57b5a7dc8426707e8415ca70cf48dd0
 +     *  [cityStates]: partita completa con quel numero di città-stato, barbari e spie; null = nessuno dei tre. */
 +    private fun newDuel(difficultyName: String, mapSeed: Long, opponents: String, nation: String = "India",
 +                        mapType: String = com.unciv.logic.map.MapType.pangaea, mapSizeName: String = "Tiny",
-+                        cityStates: Int? = null): com.unciv.logic.GameInfo {
++                        cityStates: Int? = null, speedName: String? = null, turnLimit: Int = 500, mod: String? = null): com.unciv.logic.GameInfo {
 +        val params = com.unciv.models.metadata.GameParameters().apply {
 +            difficulty = difficultyName
 +            numberOfCityStates = cityStates ?: 0
@@ -2675,12 +2689,22 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..a57b5a7dc8426707e8415ca70cf48dd0
 +            )
 +            for (opponent in opponents.split(","))
 +                players.add(com.unciv.models.metadata.Player(opponent.replace('_', ' '), com.unciv.logic.civilization.PlayerType.AI))
-+            victoryTypes = ArrayList(com.unciv.models.ruleset.RulesetCache[baseRuleset]!!.victories.values
-+                .filter { !it.hiddenInVictoryScreen }.map { it.name })
++            if (mod != null) {
++                check(com.unciv.models.ruleset.RulesetCache.containsKey(mod)) { "mod non trovata: $mod" }
++                mods.add(mod)
++            }
++            victoryTypes = ArrayList(com.unciv.models.ruleset.RulesetCache.getComplexRuleset(this).victories.values
++                .filter { !it.hiddenInVictoryScreen || speedName != null && it.enablesMaxTurns() }.map { it.name })
++            if (speedName != null) { // partita come quelle vere: velocità scelta e vittoria a tempo
++                speed = speedName
++                maxTurns = turnLimit
++            }
 +        }
 +        val mapParams = com.unciv.logic.map.MapParameters().apply {
 +            type = mapType.replace('_', ' ')
 +            mapSize = com.unciv.logic.map.MapSize(mapSizeName)
++            mods.addAll(params.mods)
++            baseRuleset = params.baseRuleset
 +            reseed()
 +            seed = mapSeed
 +        }
@@ -2769,8 +2793,10 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..a57b5a7dc8426707e8415ca70cf48dd0
 +                                    println("error $msg")
 +                                }
 +                                System.out.flush()
-+                            } else if (trimmed == "vocab") {
-+                                println("V " + RlSession.vocabulary(com.unciv.models.ruleset.RulesetCache[com.unciv.models.metadata.GameParameters().baseRuleset]!!))
++                            } else if (trimmed == "vocab" || trimmed.startsWith("vocab ")) { // vocab [mod]
++                                println("V " + RlSession.vocabulary(com.unciv.models.ruleset.RulesetCache.getComplexRuleset(com.unciv.models.metadata.GameParameters().apply {
++                                    if (trimmed != "vocab") mods.add(trimmed.removePrefix("vocab ").replace('_', ' '))
++                                })))
 +                                System.out.flush()
 +                            } else if (trimmed.startsWith("playturn ")) {
 +                                // playturn <file partita> <file risultato> <nazione> <tipi> [moves] → un solo turno ("moves": senza chiuderlo), vedi RlSession.playSingleTurn
@@ -2800,11 +2826,13 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..a57b5a7dc8426707e8415ca70cf48dd0
 +                                }
 +                                System.out.flush()
 +                            } else if (trimmed.startsWith("play ")) {
-+                                // play <difficulty> <seed> <opponent> <maxTurns> <tipi|-> [turni tra istantanee] [nazione tipoMappa dimensione [cittàStato]] → vedi RlSession
++                                // play <difficulty> <seed> <opponent> <maxTurns> <tipi|-> [turni tra istantanee] [nazione tipoMappa dimensione[/velocità[/mod]] [cittàStato]] → vedi RlSession
 +                                try {
 +                                    val parts = trimmed.split(" ")
 +                                    val types = if (parts[5] == "-") emptySet() else parts[5].split(",").toSet()
-+                                    val newGame = if (parts.size > 9) newDuel(parts[1], parts[2].toLong(), parts[3], parts[7], parts[8], parts[9], parts.getOrNull(10)?.toInt())
++                                    val size = parts.getOrNull(9).orEmpty().split("/")
++                                    val newGame = if (parts.size > 9) newDuel(parts[1], parts[2].toLong(), parts[3], parts[7], parts[8], size[0],
++                                            parts.getOrNull(10)?.toInt(), size.getOrNull(1), parts[4].toInt(), size.getOrNull(2)?.replace('_', ' '))
 +                                        else newDuel(parts[1], parts[2].toLong(), parts[3])
 +                                    RlSession(newGame, types, reader, parts.getOrNull(6)?.toInt() ?: 0).play(parts[4].toInt())
 +                                } catch (e: Throwable) {
@@ -3110,10 +3138,10 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..a57b5a7dc8426707e8415ca70cf48dd0
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..9e4718e2189a81cf166d5483bf854d720530ed65
+index 0000000000000000000000000000000000000000..903365750384915ce58f921a220179151fa62afe
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,328 @@
+@@ -0,0 +1,341 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
@@ -3132,6 +3160,7 @@ index 0000000000000000000000000000000000000000..9e4718e2189a81cf166d5483bf854d72
 +import com.unciv.models.ruleset.PerpetualConstruction
 +import com.unciv.models.ruleset.Policy
 +import com.unciv.models.ruleset.Ruleset
++import com.unciv.models.ruleset.Speed
 +import com.unciv.models.ruleset.tech.Technology
 +import com.unciv.models.ruleset.tile.ResourceType
 +import com.unciv.models.ruleset.unique.UniqueType
@@ -3256,7 +3285,9 @@ index 0000000000000000000000000000000000000000..9e4718e2189a81cf166d5483bf854d72
 +        val civ = game.currentPlayerCiv
 +        civ.rlDecider = this
 +        try {
-+            while (game.turns < maxTurns && game.victoryData == null && !civ.isDefeated()
++            // la vittoria a tempo si assegna nel turno dopo il limite
++            val lastTurn = if (game.gameParameters.victoryTypes.any { game.ruleset.victories[it]?.enablesMaxTurns() == true }) maxTurns + 1 else maxTurns
++            while (game.turns < lastTurn && game.victoryData == null && !civ.isDefeated()
 +                    && game.civilizations.any { it.isMajorCiv && it != civ && !it.isDefeated() }) {
 +                playTurn(civ)
 +                game.nextTurn()
@@ -3294,6 +3325,9 @@ index 0000000000000000000000000000000000000000..9e4718e2189a81cf166d5483bf854d72
 +        if (reader.readLine() != "go") throw Aborted()
 +    }
 +
++    /** Turni riportati alla velocità Quick, quella delle prime reti: a parità di numero la partita è allo stesso punto. */
++    private val pace = game.ruleset.speeds[Speed.DEFAULT]!!.scienceCostModifier / game.speed.scienceCostModifier
++
 +    private fun describe(type: String, civ: Civilization, options: List<String>, teacher: Int, extra: String, history: Boolean = true): String {
 +        val opponent = mainRival(civ)
 +        val known = civ.knows(opponent)
@@ -3305,7 +3339,7 @@ index 0000000000000000000000000000000000000000..9e4718e2189a81cf166d5483bf854d72
 +        val income = civ.stats.statsForNextTurn
 +        val perTurn = listOf(income.science, income.culture, income.gold, income.production, income.food, income.faith)
 +        val culture = listOf(civ.policies.storedCulture, civ.policies.getCultureNeededForNextPolicy(), civ.policies.freePolicies)
-+        return "{\"type\":${quote(type)},\"turn\":${game.turns},\"era\":${civ.getEraNumber()},\"cities\":${civ.cities.size}," +
++        return "{\"type\":${quote(type)},\"turn\":${rounded(game.turns * pace)},\"era\":${civ.getEraNumber()},\"cities\":${civ.cities.size}," +
 +            "\"war\":${met.any { it.isAtWarWith(civ) }},\"known\":$known,\"nation\":${quote(civ.civName)},\"world\":$world," +
 +            "\"me\":${ranking(civ)},\"opp\":${if (known) ranking(opponent) else "null"}," +
 +            "\"income\":${perTurn.map { it.toInt() }},\"culture\":$culture," +
@@ -3436,7 +3470,14 @@ index 0000000000000000000000000000000000000000..9e4718e2189a81cf166d5483bf854d72
 +            val techs = ruleset.technologies.values.map { "[${quote(it.name)},${it.column!!.columnNumber}]" }
 +            val policies = ruleset.policies.values.map { p: Policy -> "[${quote(p.name)},${ruleset.eras[p.branch.era]!!.eraNumber}]" }
 +            fun names(items: Iterable<INamed>) = items.map { quote(it.name) }.toString()
-+            return "{\"techs\":$techs,\"policies\":$policies,\"buildings\":${names(ruleset.buildings.values)}," +
++            // voce base a cui somiglia ogni voce particolare: ciò che sostituisce, oppure l'unità comune dello stesso tipo più vicina per costo
++            val common = ruleset.units.values.filter { it.uniqueTo == null && it.replaces == null }
++            val similar = ruleset.buildings.values.filter { it.replaces != null }.map { it.name to it.replaces!! } +
++                ruleset.units.values.filter { it !in common }.mapNotNull { unit ->
++                    val base = unit.replaces ?: common.filter { it.unitType == unit.unitType }.minByOrNull { kotlin.math.abs(it.cost - unit.cost) }?.name
++                    base?.let { unit.name to it }
++                }
++            return "{\"similar\":{${similar.joinToString(",") { "${quote(it.first)}:${quote(it.second)}" }}},\"techs\":$techs,\"policies\":$policies,\"buildings\":${names(ruleset.buildings.values)}," +
 +                "\"units\":${names(ruleset.units.values)},\"perpetual\":${names(PerpetualConstruction.perpetualConstructionsMap.values)}," +
 +                "\"improvements\":${names(ruleset.tileImprovements.values)},\"promotions\":${names(ruleset.unitPromotions.values)},\"beliefs\":${names(ruleset.beliefs.values)}}"
 +        }

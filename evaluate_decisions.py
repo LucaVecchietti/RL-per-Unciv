@@ -47,7 +47,7 @@ if __name__ == "__main__":
         else:
             _, result = game.play(difficulty, seed, opponent, cfg["max_turns"],
                                   policy.types, policy.choose, **live)
-        setting = {"nation": scenario.nation, "map_type": scenario.map_type, "map_size": scenario.map_size} if scenario else {}
+        setting = {"nation": scenario.nation, "map_type": scenario.map_type, "map_size": scenario.map_size, "speed": scenario.speed, "mod": scenario.mod} if scenario else {}
         return {**result, "opponent": opponent, "difficulty": difficulty, **setting}
 
     first = cfg["eval_seeds_start"]

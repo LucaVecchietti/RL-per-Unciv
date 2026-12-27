@@ -369,3 +369,22 @@ def test_policy_skips_options_it_never_knew() -> None:
     assert policy.choose({**mixed, "teacher": 1}) == policy.choose({**mixed, "teacher": -1}) == policy.choose(known) + 1
     assert policy.choose({**mixed, "teacher": 0}) == 0  # l'automazione vuole la novità: decide lei
     assert policy.choose({**known, "options": [["Novità", 1], ["Altra", 2]], "teacher": 1}) == 1
+
+
+def test_new_names_start_like_what_they_replace():
+    """Una mod aggiunge voci in mezzo agli elenchi: quelle di prima restano uguali, le nuove copiano la voce sostituita."""
+    torch.manual_seed(0)
+    base, extra = VOCABULARY["buildings"][0], "Edificio della mod"
+    old = DecisionPolicy(CityEncoder(VOCABULARY), hidden=16, embedding=4).eval()
+    new = old.extended({**VOCABULARY, "buildings": [*VOCABULARY["buildings"], extra], "techs": [*VOCABULARY["techs"], ["Tecnica", 1]],
+                        "similar": {extra: base}})
+    decision = make_build()
+    known = new(*collate([new.encoder.encode(decision)]))[0]
+    assert torch.allclose(old(*collate([old.encoder.encode(decision)]))[0], known, atol=1e-5)
+
+    def renamed(value):
+        return extra if value == base else [renamed(v) for v in value] if isinstance(value, list) else (
+            {k: renamed(v) for k, v in value.items()} if isinstance(value, dict) else value)
+    assert any(option[0] == base for option in decision["options"])
+    assert torch.allclose(known, new(*collate([new.encoder.encode(renamed(decision))]))[0], atol=1e-5)
+    assert "similar" not in new.encoder.vocabulary

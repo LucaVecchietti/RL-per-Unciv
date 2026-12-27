@@ -36,15 +36,21 @@ class DecisionGame:
 
     @classmethod
     def from_config(cls, config: dict, folder: Optional[Path] = None) -> "DecisionGame":
-        """Costruisce il gioco dalle sezioni `decision` e `unciv` del config; per `folder` vedi il costruttore."""
+        """Costruisce il gioco dalle sezioni `decision` e `unciv` del config; per `folder` vedi il costruttore.
+
+        Se gli scenari usano una mod, senza `folder` vale la cartella indicata lì.
+        """
+        mod = config["decision"].get("scenarios", {}).get("mod")
+        if folder is None and mod:
+            folder = Path(mod["folder"])
         unciv = config.get("unciv", {})
         return cls(config["decision"]["jar_path"], unciv.get("java_path", "java"),
                    unciv.get("java_options"), config["decision"]["timeout"],
                    config["decision"].get("scenarios", {}).get("nations"), folder)
 
-    def vocabulary(self) -> dict:
-        """Elenchi stabili del ruleset, più le civiltà del config."""
-        self._send("vocab")
+    def vocabulary(self, mod: Optional[str] = None) -> dict:
+        """Elenchi stabili del ruleset (con le aggiunte di `mod`), più le civiltà del config."""
+        self._send("vocab" + (f" {mod.replace(' ', '_')}" if mod else ""))
         names = json.loads(self._read(("V ",))[2:])
         return {**names, "nations": self._nations} if self._nations else names
 
@@ -59,7 +65,7 @@ class DecisionGame:
             types: decisioni affidate a `choose`; vuoto = il motore gioca da solo e tutto viene registrato.
             choose: riceve la decisione e restituisce l'indice dell'opzione.
             live: se presente, riceve un'istantanea della partita ogni `live_turns` turni.
-            scenario: civiltà, avversari e mappa; sostituisce `opponent`. Senza, duello dell'India su mappa Tiny.
+            scenario: civiltà, avversari, mappa ed eventuali velocità e durata; sostituisce `opponent` (e `max_turns`). Senza, duello dell'India su mappa Tiny.
             keep: cosa conservare di ogni decisione (None = nulla); le decisioni complete di una partita occupano centinaia di MB.
 
         Returns:
@@ -71,6 +77,7 @@ class DecisionGame:
         setting = ""
         if scenario:
             opponent, setting = scenario.arguments
+            max_turns = scenario.max_turns or max_turns
         self._send(f"play {difficulty} {seed} {opponent} {max_turns} {','.join(types) or '-'}"
                    + (f" {live_turns if live else 0} {setting}" if setting else f" {live_turns}" if live else ""))
         if live:

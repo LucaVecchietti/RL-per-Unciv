@@ -15,7 +15,7 @@ L'agente si aggancia come nei duelli: `civ.rlDecider`, poi `TurnManager(civ).aut
 | Versione | motore 4.20.3 | Unciv 4.20.8-patch1 | portare la patch sulla versione dell'utente, in un jar separato |
 | Regole | gioco base | anche con mod (Yet Another Civilization Mod: centinaia di nomi nuovi tra unità, edifici e nazioni) | le reti non conoscono quei nomi: vedi H3 |
 | Avversari | solo AI | più persone, oltre alle AI | comportamento verso le persone mai addestrato né misurato |
-| Durata | 500 turni, velocità normale | fino a 1500 turni, vittoria a tempo, anche velocità Epic | da provare; eventuale addestramento dedicato |
+| Durata | 500 turni, velocità Rapida (Quick), come la partita online | fino a 1500 turni, vittoria a tempo, anche velocità Epic | da provare; eventuale addestramento dedicato |
 | Inizio | dal turno 0 | anche a partita avviata | l'agente eredita città ed esercito non suoi |
 
 ## Tappe

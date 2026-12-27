@@ -44,6 +44,18 @@ def _owned(index: dict[str, int], names: Iterable[str]) -> np.ndarray:
     return owned
 
 
+def merge_vocabularies(old: dict, new: dict) -> dict:
+    """Elenchi di `old` con in coda le voci che compaiono solo in `new`. Le somiglianze servono solo all'unione e non restano."""
+    def name(entry: object) -> object:
+        return entry if isinstance(entry, str) else entry[0]
+    merged = {}
+    for key in dict.fromkeys([*old, *new]):
+        if key != "similar":
+            present = {name(entry) for entry in old.get(key, [])}
+            merged[key] = [*old.get(key, []), *(entry for entry in new.get(key, []) if name(entry) not in present)]
+    return merged
+
+
 class CivEncoder:
     """Decisioni di civiltà: tecnologie e politiche."""
 
@@ -75,6 +87,23 @@ class CivEncoder:
     def state_size(self) -> int:
         """Dimensione del vettore di stato."""
         return self._scalars + len(self.types) + len(self.index) + self.setting_size
+
+    def _named_blocks(self) -> list[tuple[int, dict[str, int]]]:
+        """Blocchi dello stato con una posizione per nome: (inizio, indice dei nomi)."""
+        return [(self._scalars + len(self.types), getattr(self, "known", self.index))]
+
+    def state_labels(self) -> list[object]:
+        """Un'etichetta per ogni posizione dello stato, uguale tra encoder con vocabolari diversi: (blocco, nome) oppure un numero."""
+        blocks = self._named_blocks()
+        if self.setting_size:
+            nations = {name: i for i, name in enumerate(self.vocabulary["nations"])}
+            blocks = [*blocks, (self.state_size - len(nations), nations)]
+        labels: list[object] = [None] * self.state_size
+        for block, (start, index) in enumerate(blocks):
+            for name, i in index.items():
+                labels[start + i] = (block, name)
+        plain = iter(range(self.state_size))
+        return [next(plain) if label is None else label for label in labels]
 
     def _civ_state(self, decision: dict) -> list[np.ndarray]:
         if decision["type"] not in self.types:
@@ -112,6 +141,10 @@ class CityEncoder(CivEncoder):
     def state_size(self) -> int:
         """Dimensione del vettore di stato."""
         return self._scalars + len(self.known) + _STATS + _CITY_NUMBERS + 2 * len(self.index) + self.setting_size
+
+    def _named_blocks(self) -> list[tuple[int, dict[str, int]]]:
+        buildings = self._scalars + len(self.known) + _STATS + _CITY_NUMBERS
+        return [(self._scalars, self.known), (buildings, self.index), (buildings + len(self.index), self.index)]
 
     def encode(self, decision: dict) -> Encoded:
         """Restituisce (stato, indici delle opzioni, caratteristiche delle opzioni)."""
@@ -272,6 +305,9 @@ class UnitEncoder(CivEncoder):
         """Dimensione del vettore di stato."""
         return self._scalars + len(self.units) + _UNIT_NUMBERS + _TILE_NUMBERS + self.setting_size
 
+    def _named_blocks(self) -> list[tuple[int, dict[str, int]]]:
+        return [(self._scalars, self.units)]
+
     def encode(self, decision: dict) -> Encoded:
         """Restituisce (stato, indici delle opzioni, caratteristiche delle opzioni)."""
         numbers = decision["unit_numbers"]
@@ -351,16 +387,27 @@ class DecisionPolicy(nn.Module):
 
     def extended(self, vocabulary: dict) -> "DecisionPolicy":
         """
-        Copia che riceve anche la descrizione della partita (civiltà, rivali, mappa).
+        Copia che conosce anche i nomi di `vocabulary` (altra versione, mod) e riceve la descrizione della partita (civiltà, rivali, mappa).
 
-        I nuovi ingressi sono in coda allo stato e partono con peso zero: finché non si addestra, le scelte non cambiano.
+        Con i soli nomi di prima le scelte non cambiano. Una voce nuova parte uguale a quella a cui somiglia
+        (`vocabulary["similar"]`: ciò che sostituisce); senza somiglianze parte neutra: ingresso a zero e opzione media.
         """
-        merged = {**vocabulary, **self.encoder.vocabulary}
+        similar = vocabulary.get("similar", {})
+        merged = merge_vocabularies(self.encoder.vocabulary, vocabulary)
         policy = DecisionPolicy(type(self.encoder)(merged), **self.sizes)
         weights = {k: v.clone() for k, v in self.state_dict().items()}
         old, new = weights["trunk.0.weight"], torch.zeros_like(policy.trunk[0].weight)
-        new[:, :old.shape[1]] = old
+        columns = {label: i for i, label in enumerate(self.encoder.state_labels())}
+        for i, label in enumerate(policy.encoder.state_labels()):
+            source = columns.get(label)
+            if source is None and isinstance(label, tuple):
+                source = columns.get((label[0], similar.get(label[1])))
+            if source is not None:
+                new[:, i] = old[:, source]
         weights["trunk.0.weight"] = new
+        options = weights["options.weight"]
+        rows = [self.encoder.index.get(name, self.encoder.index.get(similar.get(name))) for name in policy.encoder.index]
+        weights["options.weight"] = torch.stack([options.mean(0) if row is None else options[row] for row in rows])
         policy.load_state_dict(weights)
         return policy.eval()
 
