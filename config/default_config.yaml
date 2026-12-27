@@ -104,7 +104,10 @@ strategic:
 
 # --- Agente completo (File 27): decisioni singole con partita in memoria ---
 multiplayer:                      # l'agente gioca i turni dell'utente (md_file_x_claude_code/31_multiplayer.md)
-  mods_dir: "C:/Users/lucav/Desktop/mods"   # mod installate nel gioco dell'utente, solo lette
+  unciv_dir: "C:/Users/lucav/Desktop"       # cartella del gioco dell'utente (mod, impostazioni, elenco partite): solo letta
+  server: "https://uncivserver.xyz"
+  timeout: 60                     # secondi per ogni richiesta al server
+  allowed: ["unciv or something"] # partite in cui l'utente ha autorizzato l'invio dei turni
   work_dir: "logs/multiplayer"    # copie delle partite e delle mod (non versionate)
   nation: "India"
   agent: "governo"                # prefisso delle reti in decision.save_dir

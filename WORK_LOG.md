@@ -174,7 +174,10 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
   passavano il turno senza muovere: prova che tutto funziona, non quanto è forte. Voci sconosciute della mod: presenti in tutte le scelte di produzione, mai suggerite dall'AI integrata.
 - Se l'automazione suggerisce una voce sconosciuta alla rete, vale il suggerimento (`DecisionPolicy.choose`).
 - Da fare a RL finito: copiare `unciv/Unciv-5.0.10-turno.jar` su `unciv/Unciv-5.0.10.jar` (ora in uso), altrimenti `play_multiplayer.py` non trova `playturn`.
-- TODO: leggere `nuovo_510`; collegamento al server (H4); mappe grandi; azioni residue (File 30).
+- **Collegamento al server (H4): scritto e provato su un server locale finto, BLOCCATO su quello vero.** `play_multiplayer.py --online NOME [--send]`, `src/utils/unciv_server.py`:
+  copia di sicurezza, stessa partita, turno avanzato di uno, server non cambiato nel frattempo, rilettura dopo l'invio. Scaricare funziona; ogni caricamento riceve 403 da
+  Cloudflare, che protegge uncivserver.xyz (due tentativi, il secondo con il tipo di contenuto corretto). Non si aggira: serve una decisione dell'utente. Nessuna partita creata né modificata.
+- TODO: leggere `nuovo_510`; invio dei turni secondo la scelta dell'utente (H4); mappe grandi; azioni residue (File 30).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

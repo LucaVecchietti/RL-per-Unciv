@@ -2473,7 +2473,7 @@ index 6b644b9e504f4d8656f72100d43e7f447b344b7d..50d3e547d94714e4997938922404741e
      }
      fun tryMoveToTile(tileView: TileView): Boolean {
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index ccda80c8bc59126edc536cf9349141aaa3536f35..ad67c4dbace253aa021002a25646ea01d333928f 100644
+index ccda80c8bc59126edc536cf9349141aaa3536f35..221348df870ccb27199154cc7c8130bcd89a5a49 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -2484,7 +2484,7 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..ad67c4dbace253aa021002a25646ea01
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -36,9 +37,440 @@ import kotlin.system.exitProcess
+@@ -36,9 +37,441 @@ import kotlin.system.exitProcess
  
  internal object DesktopLauncher {
  
@@ -2610,6 +2610,7 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..ad67c4dbace253aa021002a25646ea01
 +                                    RlSession(gameInfo, parts[4].split(",").toSet(), reader).playSingleTurn(parts[3].replace('_', ' ')) {
 +                                        // stesso formato con cui il gioco carica le partite sul server
 +                                        java.io.File(parts[2]).writeText(UncivFiles.gameInfoToString(gameInfo, forceZip = true, updateChecksum = true), Charsets.UTF_8)
++                                        java.io.File(parts[2] + ".preview").writeText(UncivFiles.gameInfoToString(gameInfo.asPreview()), Charsets.UTF_8)
 +                                    }
 +                                } catch (e: Throwable) {
 +                                    e.printStackTrace()
