@@ -190,7 +190,11 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **RL su 5.0.10, notte 27-28/12**: altri 14 cicli (895 partite), poi fermato alle 06:55 per memoria bassa; tutti salvati. Vittorie in addestramento 0.361 in totale: 0.430 nelle prime 256 partite, 0.317 nelle ultime 320. **Nessun miglioramento visibile, forse un calo**: decide la valutazione (720 partite, avviata alle 06:56).
 - **Motore, corretto**: 6 partite rifatte per «riga illeggibile». La capitale di una civiltà liberata si chiama `New [X]\n(formerly known as [Y])` e l'a capo spezzava la riga JSON; ora `quote` lo codifica (verificato sul jar con quel nome; 3 partite complete, 82 righe di mappa e 745 decisioni valide).
 - **Motore, aperto**: 1 partita su 895 saltata per `ArithmeticException: / by zero`, punto ignoto; ora l'errore di `play` riporta classe e riga del gioco. La correzione è in `-agente/-turno/-tempi.jar`; `Unciv-5.0.10.jar` resta quello vecchio fino alla fine della valutazione.
-- TODO: finita la valutazione, attivare `speeds` e `mod` e addestrare; leggere `nuovo_510` e scegliere `multiplayer.agent`; mappe grandi; azioni residue (File 30).
+- **Esito `*_510`** (240 partite varie, a Quick): `nuovo_510` 90 vinte, `governo_510` 79, `maestro_510` 57. Contro l'IA integrata +13,8 punti (errore standard 3,2: vantaggio netto); contro `governo` +4,6 (3,7: probabile, non dimostrato). Su Large e Huge 2/24 contro 5/24 e 4/24: troppo poche per concludere. 60 partite su 240 senza vincitore entro il turno 500.
+- **Agente a 8 reti ADOTTATO (28/12): `nuovo_*.pt`** (`multiplayer.agent`), provato sulla copia della partita online. `governo_*` resta come riserva.
+- **Tappe 4 e 5 attive**: `decision.scenarios.speeds` (con vittoria a tempo) e `decision.mod` (metà delle partite), unite da `varied_settings`; Large pesa 1 invece di 0,5. `Unciv-5.0.10.jar` ora è l'ultima versione. I risultati `*_510` non sono confrontabili con i prossimi.
+- In corso: RL a 8 reti da `nuovo_*` fino alle 19:00 del 28/12, poi `tempi`, `tempi_nuovo`, `tempi_maestro` (240 partite ciascuno).
+- TODO: leggere `tempi` e scegliere `multiplayer.agent`; mappe grandi; azioni residue (File 30).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

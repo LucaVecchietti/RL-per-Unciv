@@ -13,7 +13,7 @@ import yaml
 from src.agents.decision_policy import ENCODERS, DecisionAgent
 from src.utils.game_pool import run_games
 from src.utils.live_view import make_live_view
-from src.utils.scenarios import make_scenario
+from src.utils.scenarios import make_scenario, varied_settings
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Registrazione delle decisioni del maestro")
@@ -62,7 +62,7 @@ if __name__ == "__main__":
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
                                       [*requested, *agent.types], choose,
                                       make_live_view(config, game.slot, "record"), cfg["live"]["turns"],
-                                      scenario=make_scenario(cfg["scenarios"], seed) if args.varied else None)
+                                      scenario=make_scenario(varied_settings(cfg), seed) if args.varied else None)
         kept = {}
         for d in domains:
             kept[d] = [x for x in decisions if x["type"] in ENCODERS[d].types and x["teacher"] >= 0]

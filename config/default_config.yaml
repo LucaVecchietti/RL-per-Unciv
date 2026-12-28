@@ -111,7 +111,7 @@ multiplayer:                      # l'agente gioca i turni dell'utente (md_file_
   allowed: ["unciv or something"] # partite in cui l'utente ha autorizzato l'invio dei turni
   work_dir: "logs/multiplayer"    # copie delle partite e delle mod (non versionate)
   nation: "India"
-  agent: "governo"                # prefisso delle reti in decision.save_dir
+  agent: "nuovo"                  # prefisso delle reti in decision.save_dir
 
 decision:
   jar_path: "unciv/Unciv-5.0.10.jar"   # engine/unciv-rl-5.0.10.patch
@@ -133,7 +133,7 @@ decision:
       Tiny: {weight: 4, opponents: [1, 2], city_states: 4}
       Small: {weight: 3, opponents: [2, 4], city_states: 6}
       Medium: {weight: 2, opponents: [3, 6], city_states: 8}
-      Large: {weight: 0.5, opponents: [5, 8], city_states: 12}
+      Large: {weight: 1, opponents: [5, 8], city_states: 12}
       Huge: {weight: 0.5, opponents: [7, 11], city_states: 16}
     map_types: ["Perlin", "Pangaea", "Continent and Islands", "Two Continents", "Three Continents", "Four Corners",
                 "Archipelago", "Fractal", "Inner Sea", "Lakes", "Small Continents"]
@@ -141,6 +141,16 @@ decision:
               "Germany", "The Ottomans", "Korea", "Iroquois", "Persia", "Polynesia", "Siam", "Spain", "Songhai", "Mongolia",
               "Aztecs", "Inca", "Denmark", "The Huns", "The Netherlands", "Sweden", "Austria", "Carthage", "Byzantium",
               "Celts", "Ethiopia"]
+    speeds:                       # velocità estratte: con queste c'è anche la vittoria a tempo, al turno max_turns
+      Quick: {weight: 4, max_turns: 500}
+      Standard: {weight: 3, max_turns: 750}
+      Epic: {weight: 2, max_turns: 1000}
+      Marathon: {weight: 0.5, max_turns: 1500}
+  mod:                          # mod delle partite dell'utente: si aggiunge a `scenarios` nelle partite varie
+    name: "Yet Another Civilization Mod"
+    share: 0.5                  # quota di partite con la mod
+    folder: "logs/decisions/engine"   # cartella che contiene mods/<nome> (non versionata)
+    nations: ["Illyria", "Holy Roman Empire", "Great Britain"]
   live:                           # mappa dal vivo nella dashboard
     dir: "logs/decisions/live"
     turns: 5                      # turni tra due istantanee

@@ -35,12 +35,17 @@ def _nation_weights(base: int, added: int) -> np.ndarray:
     return np.array([0.5 / base] * base + [0.5 / added] * added)
 
 
+def varied_settings(decision: dict) -> dict:
+    """Impostazioni delle partite varie: `decision.scenarios` più, se c'è, la mod di `decision.mod`."""
+    return {**decision["scenarios"], "mod": decision.get("mod")}
+
+
 def make_scenario(settings: dict, seed: int) -> Scenario:
     """
     Scenario del seed: lo stesso seed dà sempre lo stesso scenario, così agenti diversi si confrontano a parità di partita.
 
     Args:
-        settings: sezione `decision.scenarios` del config.
+        settings: sezione `decision.scenarios` del config, o `varied_settings` per giocare anche con la mod.
     """
     rng = np.random.default_rng([seed, settings["salt"]])
     sizes = settings["sizes"]

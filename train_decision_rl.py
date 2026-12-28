@@ -20,7 +20,7 @@ from src.agents.decision_policy import ENCODERS, DecisionAgent, DecisionPolicy, 
 from src.envs.decision_game import DecisionGame
 from src.utils.game_pool import run_games
 from src.utils.live_view import make_live_view
-from src.utils.scenarios import make_scenario
+from src.utils.scenarios import make_scenario, varied_settings
 
 
 def advantages(values: np.ndarray, outcome: float, lam: float) -> np.ndarray:
@@ -151,7 +151,7 @@ if __name__ == "__main__":
         policies[loaded.encoder.domain] = loaded
     game = DecisionGame.from_config(config)
     try:
-        vocabulary = game.vocabulary(cfg["scenarios"].get("mod", {}).get("name") if args.varied else None)
+        vocabulary = game.vocabulary((cfg.get("mod") or {}).get("name") if args.varied else None)
     finally:
         game.close()
     policies = {d: p.extended(vocabulary) for d, p in policies.items()}
@@ -179,7 +179,7 @@ if __name__ == "__main__":
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
                                       [*trained, *others.types], choose,
                                       make_live_view(config, game.slot, "rl"), cfg["live"]["turns"],
-                                      make_scenario(cfg["scenarios"], seed) if args.varied else None, keep)
+                                      make_scenario(varied_settings(cfg), seed) if args.varied else None, keep)
         return {"game": ({domain: sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["won"],
                                               hyper["lambda"], hyper["max_decisions"], np.random.default_rng(seed))
                           for domain, policy in policies.items()}, result)}

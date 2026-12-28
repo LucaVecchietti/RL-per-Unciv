@@ -38,9 +38,9 @@ class DecisionGame:
     def from_config(cls, config: dict, folder: Optional[Path] = None) -> "DecisionGame":
         """Costruisce il gioco dalle sezioni `decision` e `unciv` del config; per `folder` vedi il costruttore.
 
-        Se gli scenari usano una mod, senza `folder` vale la cartella indicata lì.
+        Se le partite varie usano una mod, senza `folder` vale la cartella indicata lì.
         """
-        mod = config["decision"].get("scenarios", {}).get("mod")
+        mod = config["decision"].get("mod")
         if folder is None and mod:
             folder = Path(mod["folder"])
         unciv = config.get("unciv", {})

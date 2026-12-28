@@ -11,7 +11,7 @@ from src.agents.decision_policy import DecisionAgent
 from src.utils.files import write_atomic
 from src.utils.game_pool import run_games
 from src.utils.live_view import make_live_view
-from src.utils.scenarios import make_scenario
+from src.utils.scenarios import make_scenario, varied_settings
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Valutazione sulle mappe mai viste")
@@ -37,7 +37,7 @@ if __name__ == "__main__":
     difficulty = args.difficulty or cfg["difficulty"]
 
     def task(game, seed: int) -> dict:
-        scenario = make_scenario(cfg["scenarios"], seed) if args.varied else None
+        scenario = make_scenario(varied_settings(cfg), seed) if args.varied else None
         opponent = ", ".join(scenario.opponents) if scenario else opponents[seed % len(opponents)]
         role = "watch" if args.watch else "agent" if policy else "teacher"
         live = {"live": make_live_view(config, game.slot, role, args.watch),

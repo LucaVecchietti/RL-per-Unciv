@@ -2,7 +2,7 @@
 
 import yaml
 
-from src.utils.scenarios import Scenario, make_scenario
+from src.utils.scenarios import Scenario, make_scenario, varied_settings
 
 with open("config/default_config.yaml", encoding="utf-8") as f:
     SETTINGS = yaml.safe_load(f)["decision"]["scenarios"]
@@ -71,3 +71,10 @@ def test_mod_games_include_its_nations_and_leave_the_others_alone():
         else:
             assert after == before and not names & set(mixed["mod"]["nations"])
     assert 60 < with_mod < 140
+
+
+def test_varied_settings_add_the_mod_of_the_config():
+    mod = {"name": "Prova", "share": 1, "nations": ["Illyria"], "folder": "."}
+    scenarios = {**SETTINGS, "speeds": {"Quick": {"weight": 1, "max_turns": 500}}}
+    assert make_scenario(varied_settings({"scenarios": scenarios, "mod": mod}), 1).mod == "Prova"
+    assert make_scenario(varied_settings({"scenarios": scenarios}), 1).mod is None
