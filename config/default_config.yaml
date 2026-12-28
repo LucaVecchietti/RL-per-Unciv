@@ -176,6 +176,7 @@ decision:
     learning_rate: 0.0001
     clip: 0.2
     lambda: 0.95
+    defeat: {survival: 0.1, ranking: 0.2}   # una vittoria vale 1; una sconfitta da vivi 0,1-0,3, un'eliminazione al massimo 0,1
     max_decisions: 500            # per partita e per ambito: oltre, se ne estrae un campione (vantaggi sull'intera partita)
     value_weight: 0.5
     reference_weight: 0.02        # freno all'allontanamento dal maestro

@@ -8,7 +8,7 @@ import torch
 
 from src.agents.decision_policy import CivEncoder, DecisionPolicy, collate
 from tests.test_decisions import VOCABULARY, make_decision
-from train_decision_rl import advantages, build_batch, compact, pack, predict, sample_game, unpack, update
+from train_decision_rl import advantages, build_batch, compact, outcome, pack, predict, sample_game, unpack, update
 
 HYPER = {"epochs": 4, "batch_size": 64, "clip": 0.2, "value_weight": 0.5, "reference_weight": 0.0, "max_grad_norm": 0.5}
 
@@ -100,3 +100,25 @@ def test_update_in_groups_takes_the_same_step() -> None:
     assert grouped_kl == pytest.approx(whole_kl, abs=1e-5)
     assert all(torch.allclose(grouped[k], whole[k], atol=1e-5) for k in whole)
     assert any(not torch.allclose(whole[k], v, atol=1e-4) for k, v in start.state_dict().items())
+
+
+def test_outcome_orders_victory_placement_and_elimination() -> None:
+    defeat = {"survival": 0.1, "ranking": 0.2}
+
+    def value(won: bool, score: int, best: int, turn: int) -> float:
+        return outcome({"won": won, "me": [score, 1], "opp": [best, 1], "turn": turn}, 500, defeat)
+
+    assert value(True, 0, 900, 200) == 1.0
+    assert value(False, 450, 900, 300) == pytest.approx(0.2)
+    assert value(False, 1200, 900, 501) == pytest.approx(0.3)
+    assert value(False, 0, 900, 250) == pytest.approx(0.05) and value(False, 0, 900, 501) == pytest.approx(0.1)
+    assert outcome({"won": False, "me": [0], "opp": [9], "turn": 250}, 500, {"survival": 0, "ranking": 0}) == 0.0
+
+
+def test_build_batch_uses_the_outcome_of_the_game() -> None:
+    torch.manual_seed(0)
+    policy = DecisionPolicy(CivEncoder(VOCABULARY), hidden=16, embedding=4).eval()
+    decisions = [{**make_decision(), "action": 1}]
+    targets = [build_batch(policy, policy, [(decisions, result)], 0.95)["target"].item()
+               for result in ({"won": False}, {"won": False, "outcome": 0.2}, {"won": True})]
+    assert targets == pytest.approx([0.0, 0.2, 1.0])

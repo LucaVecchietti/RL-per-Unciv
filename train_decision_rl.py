@@ -28,8 +28,26 @@ from src.utils.scenarios import make_scenario, varied_settings
 BLOCK = 32  # decisioni valutate insieme: 512 occupano 0,5 GB in più per partita (elenchi di 250 opzioni) e non sono più veloci
 
 
+def outcome(result: dict, limit: int, defeat: dict) -> float:
+    """
+    Esito di una partita da 0 a 1: 1 se è vinta, altrimenti una piccola parte per quanto si è resistito e per il piazzamento.
+
+    Args:
+        result: esito dato dal motore; "me" e "opp" iniziano col punteggio, nostro e del primo rivale.
+        limit: turni previsti dalla partita.
+        defeat: `survival` = quota per essere arrivati vivi alla fine (in proporzione ai turni, se eliminati);
+            `ranking` = quota aggiuntiva, solo da vivi, in proporzione al punteggio del primo rivale.
+    """
+    if result["won"]:
+        return 1.0
+    score, best = result["me"][0], result["opp"][0]
+    if score <= 0:  # eliminato
+        return defeat["survival"] * min(1.0, result["turn"] / limit)
+    return defeat["survival"] + defeat["ranking"] * min(1.0, score / max(best, 1))
+
+
 def advantages(values: np.ndarray, outcome: float, lam: float) -> np.ndarray:
-    """GAE senza sconto: l'unica ricompensa è l'esito (1 vittoria, 0 altrimenti) dopo l'ultima decisione."""
+    """GAE senza sconto: l'unica ricompensa è l'esito della partita (vedi `outcome`), dopo l'ultima decisione."""
     following = np.append(values[1:], outcome)
     result, running = np.zeros_like(values), 0.0
     for t in reversed(range(len(values))):
@@ -62,7 +80,7 @@ def unpack(data: bytes) -> Any:
 
 
 @torch.no_grad()
-def sample_game(decisions: list[dict], policy: DecisionPolicy, won: bool, lam: float, limit: int, rng: np.random.Generator) -> list[dict]:
+def sample_game(decisions: list[dict], policy: DecisionPolicy, final: float, lam: float, limit: int, rng: np.random.Generator) -> list[dict]:
     """
     Riduce una partita a `limit` decisioni estratte a caso, già con vantaggio e obiettivo calcolati sull'intera partita.
 
@@ -72,7 +90,7 @@ def sample_game(decisions: list[dict], policy: DecisionPolicy, won: bool, lam: f
     if len(rows) <= limit:
         return rows
     values = win_chances(policy, [r["encoded"] for r in rows])
-    gain = advantages(values, float(won), lam)
+    gain = advantages(values, final, lam)
     return [{**rows[i], "gain": gain[i], "target": float(np.clip(values[i] + gain[i], 0.0, 1.0))}
             for i in sorted(rng.choice(len(rows), limit, replace=False).tolist())]
 
@@ -106,7 +124,7 @@ def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: Iterab
             targets.append(np.array([d["target"] for d in decisions]))
             continue
         values = win_chances(policy, rows)
-        gain = advantages(values, float(result["won"]), lam)
+        gain = advantages(values, float(result.get("outcome", result["won"])), lam)
         gains.append(gain)
         targets.append(np.clip(values + gain, 0.0, 1.0))
     action = torch.tensor(actions)
@@ -207,11 +225,14 @@ if __name__ == "__main__":
         return {"type": decision["type"], **compact(decision, policy)} if policy else None
 
     def task(game, seed: int) -> dict:
+        scenario = make_scenario(varied_settings(cfg), seed) if args.varied else None
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
                                       [*trained, *others.types], choose,
                                       make_live_view(config, game.slot, "rl"), cfg["live"]["turns"],
-                                      make_scenario(varied_settings(cfg), seed) if args.varied else None, keep)
-        return {"game": ({domain: pack(sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["won"],
+                                      scenario, keep)
+        limit = (scenario and scenario.max_turns) or cfg["max_turns"]
+        result = {**result, "outcome": outcome(result, limit, hyper["defeat"])}
+        return {"game": ({domain: pack(sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["outcome"],
                                                    hyper["lambda"], hyper["max_decisions"], np.random.default_rng(seed)))
                           for domain, policy in policies.items()}, result)}
 
@@ -234,9 +255,10 @@ if __name__ == "__main__":
         wins = sum(result["won"] for _, result in games)
         played, won = played + len(games), won + wins
         finished = len(games)
-        del games  # altrimenti restano in RAM mentre si giocano le partite del ciclo dopo
         row = {"iteration": iteration, "games": played, "win_rate": wins / finished,
-               "win_rate_total": won / played, **report}
+               "win_rate_total": won / played, "outcome": sum(result["outcome"] for _, result in games) / finished,
+               "eliminated": sum(result["me"][0] <= 0 for _, result in games) / finished, **report}
+        del games  # altrimenti restano in RAM mentre si giocano le partite del ciclo dopo
         print({k: round(v, 3) for k, v in row.items()}, flush=True)
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
