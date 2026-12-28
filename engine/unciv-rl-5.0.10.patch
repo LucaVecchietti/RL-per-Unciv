@@ -2657,7 +2657,7 @@ index 6b644b9e504f4d8656f72100d43e7f447b344b7d..50d3e547d94714e4997938922404741e
      }
      fun tryMoveToTile(tileView: TileView): Boolean {
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index ccda80c8bc59126edc536cf9349141aaa3536f35..9ba4e50fb6fc6d93b7765a69d3cd0511136262a0 100644
+index ccda80c8bc59126edc536cf9349141aaa3536f35..32c67d0884ce45b20470a96ce7ab6b8367e461da 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -2668,7 +2668,7 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..9ba4e50fb6fc6d93b7765a69d3cd0511
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -36,9 +37,467 @@ import kotlin.system.exitProcess
+@@ -36,9 +37,468 @@ import kotlin.system.exitProcess
  
  internal object DesktopLauncher {
  
@@ -2837,7 +2837,8 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..9ba4e50fb6fc6d93b7765a69d3cd0511
 +                                    RlSession(newGame, types, reader, parts.getOrNull(6)?.toInt() ?: 0).play(parts[4].toInt())
 +                                } catch (e: Throwable) {
 +                                    e.printStackTrace()
-+                                    println("error " + "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' '))
++                                    val place = e.stackTrace.firstOrNull { it.className.startsWith("com.unciv") } // il punto del gioco in cui è nato l'errore
++                                    println("error " + "${e.javaClass.simpleName}: ${e.message} ($place)".replace('\n', ' ').replace('\r', ' '))
 +                                }
 +                                System.out.flush()
 +                            } else if (trimmed.startsWith("benchmark ")) {
@@ -3138,10 +3139,10 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..9ba4e50fb6fc6d93b7765a69d3cd0511
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..903365750384915ce58f921a220179151fa62afe
+index 0000000000000000000000000000000000000000..9002a8be5a7ac7a66f49c199d5f6467453ed9329
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,343 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
@@ -3463,7 +3464,9 @@ index 0000000000000000000000000000000000000000..903365750384915ce58f921a22017915
 +    private fun cost(civ: Civilization, option: INamed) = if (option is Technology) civ.tech.costOfTech(option.name) else 0
 +
 +    companion object {
-+        private fun quote(text: String) = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
++        /** Testo JSON su una riga sola: il nome della capitale di una civiltà liberata contiene un a capo. */
++        private fun quote(text: String) = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"")
++            .replace("\n", "\\n").replace("\r", "\\r") + "\""
 +
 +        /** Nomi, in ordine stabile, di tutto ciò che può comparire nelle decisioni. */
 +        fun vocabulary(ruleset: Ruleset): String {

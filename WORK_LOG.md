@@ -187,6 +187,9 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
   protocollo `dimensione[/velocità[/mod]]`, `vocab [mod]`; il numero del turno passato alle reti è riportato alla velocità Quick. Motore: `unciv/Unciv-5.0.10-tempi.jar`.
 - Le reti si allargano ai nomi della mod (`DecisionPolicy.extended`): 506 unità e 317 edifici nuovi, ognuno parte uguale alla voce che sostituisce. Mini-addestramento con mod e velocità miste riuscito.
 - Bug del gioco corretto: le unità della mod che regalano scienza verso una tecnologia facevano cadere il motore (`UniqueTriggerActivation`, notifica mancante). Corretto anche nel gioco con il pulsante.
+- **RL su 5.0.10, notte 27-28/12**: altri 14 cicli (895 partite), poi fermato alle 06:55 per memoria bassa; tutti salvati. Vittorie in addestramento 0.361 in totale: 0.430 nelle prime 256 partite, 0.317 nelle ultime 320. **Nessun miglioramento visibile, forse un calo**: decide la valutazione (720 partite, avviata alle 06:56).
+- **Motore, corretto**: 6 partite rifatte per «riga illeggibile». La capitale di una civiltà liberata si chiama `New [X]\n(formerly known as [Y])` e l'a capo spezzava la riga JSON; ora `quote` lo codifica (verificato sul jar con quel nome; 3 partite complete, 82 righe di mappa e 745 decisioni valide).
+- **Motore, aperto**: 1 partita su 895 saltata per `ArithmeticException: / by zero`, punto ignoto; ora l'errore di `play` riporta classe e riga del gioco. La correzione è in `-agente/-turno/-tempi.jar`; `Unciv-5.0.10.jar` resta quello vecchio fino alla fine della valutazione.
 - TODO: finita la valutazione, attivare `speeds` e `mod` e addestrare; leggere `nuovo_510` e scegliere `multiplayer.agent`; mappe grandi; azioni residue (File 30).
 
 ### Motore versionato
