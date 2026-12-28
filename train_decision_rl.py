@@ -22,6 +22,7 @@ from src.agents.decision_policy import ENCODERS, DecisionAgent, DecisionPolicy, 
 from src.envs.decision_game import DecisionGame
 from src.utils.game_pool import run_games
 from src.utils.live_view import make_live_view
+from src.utils.pending_games import PendingGames, fingerprint
 from src.utils.scenarios import make_scenario, varied_settings
 
 
@@ -213,6 +214,7 @@ if __name__ == "__main__":
     optimizers = {d: torch.optim.Adam(p.parameters(), lr=hyper["learning_rate"]) for d, p in policies.items()}
     log = Path(cfg["data_dir"]) / f"rl_log_{'+'.join(domains)}.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
+    pending = PendingGames(Path(cfg["data_dir"]) / f"rl_ciclo_{'+'.join(domains)}")
     rng = np.random.default_rng()
     deadline, iteration, played, won = time.time() + args.minutes * 60, 0, 0, 0
 
@@ -240,7 +242,14 @@ if __name__ == "__main__":
         iteration += 1
         torch.set_num_threads(1)  # durante le partite la CPU serve alle JVM
         seeds = rng.integers(hyper["seeds_start"], hyper["seeds_end"], hyper["games_per_update"]).tolist()
-        games = [r["game"] for _, r in run_games(config, seeds, task, cfg["workers"])]
+        seeds, done = pending.begin(fingerprint(policies.values()), seeds)
+        if done:
+            print(f"riprese {len(done)} partite del ciclo interrotto", flush=True)
+        for seed, r in run_games(config, [seed for seed in seeds if seed not in done], task, cfg["workers"]):
+            done[seed] = r["game"]
+            pending.add(seed, r["game"])
+        games = list(done.values())
+        del done
         if not games:
             raise RuntimeError("nessuna partita completata")
         torch.set_num_threads(cfg["workers"])
@@ -252,6 +261,7 @@ if __name__ == "__main__":
             report["kl_maestro" if len(domains) == 1 else f"kl_{domain}"] = kl
             policy.save(folder / f"rl_{domain}_latest.pt")
             del batch  # prima di preparare quello dell'ambito dopo
+        pending.clear()
         wins = sum(result["won"] for _, result in games)
         played, won = played + len(games), won + wins
         finished = len(games)
