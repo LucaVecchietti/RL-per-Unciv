@@ -194,6 +194,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **Agente a 8 reti ADOTTATO (28/12): `nuovo_*.pt`** (`multiplayer.agent`), provato sulla copia della partita online. `governo_*` resta come riserva.
 - **Tappe 4 e 5 attive**: `decision.scenarios.speeds` (con vittoria a tempo) e `decision.mod` (metà delle partite), unite da `varied_settings`; Large pesa 1 invece di 0,5. `Unciv-5.0.10.jar` ora è l'ultima versione. I risultati `*_510` non sono confrontabili con i prossimi.
 - In corso: RL a 8 reti da `nuovo_*` fino alle 19:00 del 28/12, poi `tempi`, `tempi_nuovo`, `tempi_maestro` (240 partite ciascuno).
+- **Memoria dell'RL ridotta**: Claude Code ha fermato l'addestramento tre volte per memoria scarsa (l'ultima dopo 5 cicli con velocità e mod, salvati). Python arrivava a 2,8 GB: valutava 512 decisioni per volta (0,5 GB in più per partita, mai restituiti) e univa quelle di tutto il ciclo in un tensore solo. Ora blocchi da 32 (picco +40 MB, un po' più veloce) e partite compresse con `pack` (8 volte). Lotto identico a prima su una partita vera, a meno degli arrotondamenti.
 - TODO: leggere `tempi` e scegliere `multiplayer.agent`; mappe grandi; azioni residue (File 30).
 
 ### Motore versionato

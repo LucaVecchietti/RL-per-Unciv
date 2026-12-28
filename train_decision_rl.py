@@ -7,7 +7,9 @@ Più ambiti:  python train_decision_rl.py --domain civ,city --start civ.pt,city.
 
 import argparse
 import json
+import pickle
 import time
+import zlib
 from pathlib import Path
 from typing import Optional
 
@@ -23,6 +25,9 @@ from src.utils.live_view import make_live_view
 from src.utils.scenarios import make_scenario, varied_settings
 
 
+BLOCK = 32  # decisioni valutate insieme: 512 occupano 0,5 GB in più per partita (elenchi di 250 opzioni) e non sono più veloci
+
+
 def advantages(values: np.ndarray, outcome: float, lam: float) -> np.ndarray:
     """GAE senza sconto: l'unica ricompensa è l'esito (1 vittoria, 0 altrimenti) dopo l'ultima decisione."""
     following = np.append(values[1:], outcome)
@@ -34,7 +39,7 @@ def advantages(values: np.ndarray, outcome: float, lam: float) -> np.ndarray:
 
 
 @torch.no_grad()
-def predict(policy: DecisionPolicy, inputs: tuple[torch.Tensor, ...], size: int = 512) -> tuple[torch.Tensor, torch.Tensor]:
+def predict(policy: DecisionPolicy, inputs: tuple[torch.Tensor, ...], size: int = BLOCK) -> tuple[torch.Tensor, torch.Tensor]:
     """Come `policy(*inputs)`, ma a blocchi: tutte le decisioni insieme occuperebbero diversi GB."""
     parts = [policy(*(x[i:i + size] for x in inputs)) for i in range(0, len(inputs[0]), size)]
     return torch.cat([p[0] for p in parts]), torch.cat([p[1] for p in parts])
@@ -44,6 +49,16 @@ def compact(decision: dict, policy: DecisionPolicy) -> dict:
     """Solo ciò che serve all'aggiornamento: le decisioni complete di 64 partite occuperebbero oltre 1 GB."""
     state, ids, features = policy.encoder.encode(decision)
     return {"action": decision["action"], "encoded": (state.astype(np.float16), ids, features.astype(np.float16))}
+
+
+def pack(decisions: list[dict]) -> bytes:
+    """Comprime le decisioni di una partita: sono quasi tutte zeri, e quelle di un ciclo intero occuperebbero oltre 2 GB."""
+    return zlib.compress(pickle.dumps(decisions, protocol=pickle.HIGHEST_PROTOCOL), 1)
+
+
+def unpack(data: bytes) -> list[dict]:
+    """Inverso di `pack`."""
+    return pickle.loads(zlib.decompress(data))
 
 
 @torch.no_grad()
@@ -56,16 +71,22 @@ def sample_game(decisions: list[dict], policy: DecisionPolicy, won: bool, lam: f
     rows = [d if "encoded" in d else compact(d, policy) for d in decisions]
     if len(rows) <= limit:
         return rows
-    values = torch.cat([torch.sigmoid(policy(*collate([r["encoded"] for r in rows[i:i + 512]]))[1])
-                        for i in range(0, len(rows), 512)]).numpy().astype(np.float64)
+    values = win_chances(policy, [r["encoded"] for r in rows])
     gain = advantages(values, float(won), lam)
     return [{**rows[i], "gain": gain[i], "target": float(np.clip(values[i] + gain[i], 0.0, 1.0))}
             for i in sorted(rng.choice(len(rows), limit, replace=False).tolist())]
 
 
 @torch.no_grad()
+def win_chances(policy: DecisionPolicy, rows: list, size: int = BLOCK) -> np.ndarray:
+    """Probabilità di vittoria stimate per decisioni già codificate, unite solo a blocchi."""
+    return torch.cat([torch.sigmoid(policy(*collate(rows[i:i + size]))[1])
+                      for i in range(0, len(rows), size)]).numpy().astype(np.float64)
+
+
+@torch.no_grad()
 def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: list[tuple[list[dict], dict]],
-                lam: float, size: int = 512) -> dict:
+                lam: float, size: int = BLOCK) -> dict:
     """
     Prepara l'aggiornamento dalle partite giocate (decisioni complete, ridotte da `compact` o estratte da `sample_game`).
 
@@ -82,7 +103,7 @@ def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: list[t
             gains.append(np.array([d["gain"] for d in decisions]))
             targets.append(np.array([d["target"] for d in decisions]))
             continue
-        values = torch.sigmoid(predict(policy, collate(rows))[1]).numpy().astype(np.float64)
+        values = win_chances(policy, rows)
         gain = advantages(values, float(result["won"]), lam)
         gains.append(gain)
         targets.append(np.clip(values + gain, 0.0, 1.0))
@@ -180,8 +201,8 @@ if __name__ == "__main__":
                                       [*trained, *others.types], choose,
                                       make_live_view(config, game.slot, "rl"), cfg["live"]["turns"],
                                       make_scenario(varied_settings(cfg), seed) if args.varied else None, keep)
-        return {"game": ({domain: sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["won"],
-                                              hyper["lambda"], hyper["max_decisions"], np.random.default_rng(seed))
+        return {"game": ({domain: pack(sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["won"],
+                                                   hyper["lambda"], hyper["max_decisions"], np.random.default_rng(seed)))
                           for domain, policy in policies.items()}, result)}
 
     while time.time() < deadline:
@@ -194,15 +215,16 @@ if __name__ == "__main__":
         torch.set_num_threads(cfg["workers"])
         report = {}
         for domain, policy in policies.items():
-            batch = build_batch(policy, references[domain], [(decisions[domain], result) for decisions, result in games],
+            batch = build_batch(policy, references[domain], [(unpack(decisions[domain]), result) for decisions, result in games],
                                 hyper["lambda"])
             kl = update(policy, optimizers[domain], batch, hyper)["kl_maestro"]
             report["kl_maestro" if len(domains) == 1 else f"kl_{domain}"] = kl
             policy.save(folder / f"rl_{domain}_latest.pt")
+            del batch  # prima di preparare quello dell'ambito dopo
         wins = sum(result["won"] for _, result in games)
         played, won = played + len(games), won + wins
         finished = len(games)
-        del games, batch  # altrimenti restano in RAM mentre si giocano le partite del ciclo dopo
+        del games  # altrimenti restano in RAM mentre si giocano le partite del ciclo dopo
         row = {"iteration": iteration, "games": played, "win_rate": wins / finished,
                "win_rate_total": won / played, **report}
         print({k: round(v, 3) for k, v in row.items()}, flush=True)

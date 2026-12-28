@@ -8,7 +8,7 @@ import torch
 
 from src.agents.decision_policy import CivEncoder, DecisionPolicy, collate
 from tests.test_decisions import VOCABULARY, make_decision
-from train_decision_rl import advantages, build_batch, compact, predict, sample_game, update
+from train_decision_rl import advantages, build_batch, compact, pack, predict, sample_game, unpack, update
 
 HYPER = {"epochs": 4, "batch_size": 64, "clip": 0.2, "value_weight": 0.5, "reference_weight": 0.0, "max_grad_norm": 0.5}
 
@@ -70,3 +70,15 @@ def test_sampled_game_keeps_advantages_of_the_whole_game():
     batch = build_batch(policy, policy, [(kept, {"won": True})], 0.95)
     assert len(batch["rows"]) == 5 and batch["target"].tolist() == pytest.approx([r["target"] for r in kept])
     assert "gain" not in sample_game(decisions, policy, True, 0.95, 20, np.random.default_rng(0))[0]
+
+
+def test_pack_keeps_the_decisions_and_shrinks_them() -> None:
+    state = np.zeros(1500, dtype=np.float16)
+    state[::50] = 1.0
+    decisions = [{"action": i % 3, "encoded": (state, np.arange(3), np.ones((3, 40), dtype=np.float16)), "gain": 0.1 * i} for i in range(20)]
+    data = pack(decisions)
+    assert len(data) < 20 * state.nbytes / 5
+    for before, after in zip(decisions, unpack(data), strict=True):
+        assert (after["action"], after["gain"]) == (before["action"], before["gain"])
+        assert all(np.array_equal(a, b) and a.dtype == b.dtype for a, b in zip(after["encoded"], before["encoded"], strict=True))
+    assert unpack(pack([])) == []
