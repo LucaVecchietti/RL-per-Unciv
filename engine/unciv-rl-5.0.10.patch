@@ -1019,6 +1019,107 @@ index 0000000000000000000000000000000000000000..6cdee3116ef4648476b4c096607bcd00
 +    }
 +    // endregion
 +}
+diff --git a/core/src/com/unciv/logic/automation/RlVictory.kt b/core/src/com/unciv/logic/automation/RlVictory.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..90761681cbcef3e0edd972136542c099070a0d2f
+--- /dev/null
++++ b/core/src/com/unciv/logic/automation/RlVictory.kt
+@@ -0,0 +1,95 @@
++package com.unciv.logic.automation
++
++import com.unciv.logic.GameInfo
++import com.unciv.logic.civilization.Civilization
++import com.unciv.logic.civilization.diplomacy.RelationshipLevel
++import com.unciv.models.ruleset.INonPerpetualConstruction
++import com.unciv.models.ruleset.Milestone
++import com.unciv.models.ruleset.MilestoneType
++import com.unciv.models.ruleset.Victory
++
++/**
++ * RL: quanto manca a ogni vittoria, da 0 (inizio) a 1 (ottenuta), per una civiltà e per il rivale più avanti.
++ *
++ * Il gioco conta solo le tappe concluse; qui valgono anche quelle a metà (tecnologie verso un edificio, pezzi dell'astronave, politiche di un ramo).
++ */
++object RlVictory {
++    /** Vittorie descritte, in quest'ordine; quelle spente nella partita valgono 0. */
++    val names = listOf("Scientific", "Cultural", "Domination", "Diplomatic", "Time")
++
++    private var cacheKey: Any? = null
++    private val cache = HashMap<Civilization, List<Float>>()
++
++    /** 1 se c'è la vittoria a tempo, turni rimasti (0 se non c'è), poi per ogni vittoria di [names]: noi, miglior rivale vivo. */
++    fun describe(civ: Civilization): List<Float> {
++        val game = civ.gameInfo
++        val key = Pair(game, game.turns)
++        if (cacheKey != key) { cache.clear(); cacheKey = key } // una volta per turno: le decisioni sulle unità sono migliaia
++        return cache.getOrPut(civ) {
++            val limited = game.ruleset.victories.values.any { it.name in game.gameParameters.victoryTypes && it.enablesMaxTurns() }
++            val left = if (limited) (game.gameParameters.maxTurns - game.turns).coerceAtLeast(0).toFloat() else 0f
++            val rivals = game.civilizations.filter { it.isMajorCiv && it != civ && !it.isDefeated() }
++            listOf(if (limited) 1f else 0f, left) + names.flatMap { name ->
++                val victory = game.ruleset.victories[name]?.takeIf { name in game.gameParameters.victoryTypes }
++                if (victory == null) listOf(0f, 0f)
++                else listOf(progress(civ, victory), rivals.maxOfOrNull { progress(it, victory) } ?: 0f)
++            }
++        }
++    }
++
++    private fun progress(civ: Civilization, victory: Victory): Float =
++        victory.milestoneObjects.map { step(civ, it, victory).coerceIn(0f, 1f) }.average().toFloat()
++
++    private fun step(civ: Civilization, milestone: Milestone, victory: Victory): Float {
++        val game = civ.gameInfo
++        return when (milestone.type) {
++            MilestoneType.BuiltBuilding, MilestoneType.BuildingBuiltGlobally ->
++                if (milestone.hasBeenCompletedBy(civ)) 1f else research(civ, milestone.params[0]) / 2
++            MilestoneType.AddedSSPartsInCapital -> victory.requiredSpaceshipPartsAsCounter.let { parts ->
++                parts.entries.sumOf { (part, amount) ->
++                    val added = civ.victoryManager.currentsSpaceshipParts[part].coerceAtMost(amount)
++                    (added + (amount - added) * research(civ, part) / 2).toDouble()
++                }.toFloat() / parts.sumValues().coerceAtLeast(1)
++            }
++            MilestoneType.CompletePolicyBranches -> {
++                val needed = milestone.params[0].toInt()
++                game.ruleset.policyBranches.values.map { branch ->
++                    branch.policies.count { civ.policies.isAdopted(it.name) } / branch.policies.size.coerceAtLeast(1).toFloat()
++                }.sortedDescending().take(needed).sum() / needed.coerceAtLeast(1)
++            }
++            MilestoneType.CaptureAllCapitals -> game.civilizations.count { it.isMajorCiv }.let { all ->
++                civ.cities.count { it.isOriginalCapital && it.foundingCivObject?.isMajorCiv == true }.toFloat() / all
++            }
++            MilestoneType.DestroyAllPlayers -> game.civilizations.filter { it.isMajorCiv && it != civ }.let { others ->
++                others.count { it.isDefeated() }.toFloat() / others.size.coerceAtLeast(1)
++            }
++            MilestoneType.WinDiplomaticVote -> if (milestone.hasBeenCompletedBy(civ)) 1f else {
++                val voters = game.civilizations.filter { !it.isBarbarian && !it.isSpectator && !it.isDefeated() }
++                val allies = voters.count { it.isCityState && it.knows(civ) && it.getDiplomacyManager(civ)!!.isRelationshipLevelEQ(RelationshipLevel.Ally) }
++                (1 + allies) / (voters.size * VOTES_NEEDED)
++            }
++            MilestoneType.ScoreAfterTimeOut -> civ.calculateTotalScore().toFloat() /
++                highestScore(game).coerceAtLeast(1f)
++            else -> if (milestone.hasBeenCompletedBy(civ)) 1f else 0f
++        }
++    }
++
++    /** Quota dei voti che di solito serve per la vittoria diplomatica (vedi VictoryManager.votesNeededForDiplomaticVictory). */
++    private const val VOTES_NEEDED = 0.6f
++
++    private fun highestScore(game: GameInfo) =
++        game.civilizations.filter { it.isMajorCiv && !it.isDefeated() }.maxOfOrNull { it.calculateTotalScore().toFloat() } ?: 0f
++
++    /** Parte già scoperta delle tecnologie che portano a [name]. */
++    private fun research(civ: Civilization, name: String): Float {
++        val ruleset = civ.gameInfo.ruleset
++        val construction: INonPerpetualConstruction = ruleset.buildings[name] ?: ruleset.units[name] ?: return 0f
++        val needed = LinkedHashSet<String>()
++        val open = ArrayDeque(construction.requiredTechs().toList())
++        while (open.isNotEmpty()) {
++            val tech = open.removeFirst()
++            if (needed.add(tech)) ruleset.technologies[tech]?.prerequisites?.let { open.addAll(it) }
++        }
++        return if (needed.isEmpty()) 1f else needed.count { civ.tech.isResearched(it) } / needed.size.toFloat()
++    }
++}
 diff --git a/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt b/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
 index c6c18bafc9336409c1033f7aaafbe2a4111e1e66..fee164a135fc49253d093e139492009db26bbebc 100644
 --- a/core/src/com/unciv/logic/automation/city/ConstructionAutomation.kt
@@ -3139,10 +3240,10 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..32c67d0884ce45b20470a96ce7ab6b83
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..9002a8be5a7ac7a66f49c199d5f6467453ed9329
+index 0000000000000000000000000000000000000000..4483c06cbfd9fb7645542ca688757f4e2e0f463f
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,347 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
@@ -3151,6 +3252,7 @@ index 0000000000000000000000000000000000000000..9002a8be5a7ac7a66f49c199d5f64674
 +import com.unciv.logic.automation.RlOption
 +import com.unciv.logic.automation.RlPurchase
 +import com.unciv.logic.automation.RlUnitOption
++import com.unciv.logic.automation.RlVictory
 +import com.unciv.logic.city.City
 +import com.unciv.logic.civilization.Civilization
 +import com.unciv.logic.civilization.PlayerType
@@ -3337,11 +3439,13 @@ index 0000000000000000000000000000000000000000..9002a8be5a7ac7a66f49c199d5f64674
 +        // vivi, conosciuti, in guerra con noi, conosciuti con punteggio superiore, caselle della mappa, città-stato conosciute
 +        val world = listOf(rivals(civ).size, met.size, met.count { it.isAtWarWith(civ) }, met.count { it.getStatForRanking(RankingType.Score) > score },
 +            game.tileMap.values.size, civ.getKnownCivs().count { it.isCityState })
++        // i turni rimasti sono riportati alla velocità Quick come "turn"
++        val victory = RlVictory.describe(civ).mapIndexed { i, value -> kotlin.math.round((if (i == 1) value * pace else value) * 1000) / 1000 }
 +        val income = civ.stats.statsForNextTurn
 +        val perTurn = listOf(income.science, income.culture, income.gold, income.production, income.food, income.faith)
 +        val culture = listOf(civ.policies.storedCulture, civ.policies.getCultureNeededForNextPolicy(), civ.policies.freePolicies)
 +        return "{\"type\":${quote(type)},\"turn\":${rounded(game.turns * pace)},\"era\":${civ.getEraNumber()},\"cities\":${civ.cities.size}," +
-+            "\"war\":${met.any { it.isAtWarWith(civ) }},\"known\":$known,\"nation\":${quote(civ.civName)},\"world\":$world," +
++            "\"war\":${met.any { it.isAtWarWith(civ) }},\"known\":$known,\"nation\":${quote(civ.civName)},\"world\":$world,\"victory\":$victory," +
 +            "\"me\":${ranking(civ)},\"opp\":${if (known) ranking(opponent) else "null"}," +
 +            "\"income\":${perTurn.map { it.toInt() }},\"culture\":$culture," +
 +            (if (history) "\"techs\":${civ.tech.techsResearched.map { quote(it) }},\"policies\":${civ.policies.getAdoptedPolicies().map { quote(it) }}," else "") +
@@ -3482,7 +3586,8 @@ index 0000000000000000000000000000000000000000..9002a8be5a7ac7a66f49c199d5f64674
 +                }
 +            return "{\"similar\":{${similar.joinToString(",") { "${quote(it.first)}:${quote(it.second)}" }}},\"techs\":$techs,\"policies\":$policies,\"buildings\":${names(ruleset.buildings.values)}," +
 +                "\"units\":${names(ruleset.units.values)},\"perpetual\":${names(PerpetualConstruction.perpetualConstructionsMap.values)}," +
-+                "\"improvements\":${names(ruleset.tileImprovements.values)},\"promotions\":${names(ruleset.unitPromotions.values)},\"beliefs\":${names(ruleset.beliefs.values)}}"
++                "\"improvements\":${names(ruleset.tileImprovements.values)},\"promotions\":${names(ruleset.unitPromotions.values)},\"beliefs\":${names(ruleset.beliefs.values)}," +
++                "\"victories\":${RlVictory.names.map { quote(it) }}}"
 +        }
 +    }
 +}

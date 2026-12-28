@@ -74,14 +74,31 @@ class CivEncoder:
     @property
     def setting_size(self) -> int:
         """Dimensione di `_setting`: 0 per le reti nate per il solo duello, che non hanno l'elenco delle civiltà."""
-        return _WORLD + len(self.vocabulary["nations"]) if "nations" in self.vocabulary else 0
+        return (_WORLD + len(self.vocabulary["nations"]) if "nations" in self.vocabulary else 0) + len(self._victory_index)
+
+    @property
+    def _victory_index(self) -> dict[object, int]:
+        """Posizioni di `RlVictory.describe`: vittoria a tempo attiva, turni rimasti, poi (noi, miglior rivale) per vittoria. Vuoto = rete più vecchia."""
+        if "victories" not in self.vocabulary:
+            return {}
+        names = ["limited", "left", *((who, name) for name in self.vocabulary["victories"] for who in ("me", "rival"))]
+        return {name: i for i, name in enumerate(names)}
+
+    def _victory(self, decision: dict) -> list[np.ndarray]:
+        """Quanto manca alle vittorie; zeri se il motore non lo dice. Sempre in fondo allo stato."""
+        size = len(self._victory_index)
+        if not size:
+            return []
+        values = np.asarray(decision.get("victory") or [0.0] * size, dtype=np.float32)
+        values[1] /= 500
+        return [values]
 
     def _setting(self, decision: dict) -> list[np.ndarray]:
         """In che partita siamo: rivali, mappa e civiltà. Sempre in coda allo stato (vedi `DecisionPolicy.extended`)."""
         if "nations" not in self.vocabulary:
-            return []
+            return self._victory(decision)
         nations = {name: i for i, name in enumerate(self.vocabulary["nations"])}
-        return [_squash(decision["world"]), _owned(nations, [decision["nation"]])]
+        return [_squash(decision["world"]), _owned(nations, [decision["nation"]]), *self._victory(decision)]
 
     @property
     def state_size(self) -> int:
@@ -95,11 +112,14 @@ class CivEncoder:
     def state_labels(self) -> list[object]:
         """Un'etichetta per ogni posizione dello stato, uguale tra encoder con vocabolari diversi: (blocco, nome) oppure un numero."""
         blocks = self._named_blocks()
-        if self.setting_size:
+        blocks = list(enumerate(blocks))
+        end = self.state_size - len(self._victory_index)
+        if "nations" in self.vocabulary:
             nations = {name: i for i, name in enumerate(self.vocabulary["nations"])}
-            blocks = [*blocks, (self.state_size - len(nations), nations)]
+            blocks.append((len(blocks), (end - len(nations), nations)))
+        blocks.append(("victory", (end, self._victory_index)))
         labels: list[object] = [None] * self.state_size
-        for block, (start, index) in enumerate(blocks):
+        for block, (start, index) in blocks:
             for name, i in index.items():
                 labels[start + i] = (block, name)
         plain = iter(range(self.state_size))
@@ -387,7 +407,7 @@ class DecisionPolicy(nn.Module):
 
     def extended(self, vocabulary: dict) -> "DecisionPolicy":
         """
-        Copia che conosce anche i nomi di `vocabulary` (altra versione, mod) e riceve la descrizione della partita (civiltà, rivali, mappa).
+        Copia che conosce anche i nomi di `vocabulary` (altra versione, mod) e riceve la descrizione della partita (civiltà, rivali, mappa, avanzamento verso le vittorie).
 
         Con i soli nomi di prima le scelte non cambiano. Una voce nuova parte uguale a quella a cui somiglia
         (`vocabulary["similar"]`: ciò che sostituisce); senza somiglianze parte neutra: ingresso a zero e opzione media.

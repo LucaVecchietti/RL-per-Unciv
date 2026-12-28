@@ -388,3 +388,35 @@ def test_new_names_start_like_what_they_replace():
     assert any(option[0] == base for option in decision["options"])
     assert torch.allclose(known, new(*collate([new.encoder.encode(renamed(decision))]))[0], atol=1e-5)
     assert "similar" not in new.encoder.vocabulary
+
+
+def test_extended_network_sees_the_victories_without_changing_its_choices() -> None:
+    """Turni rimasti e avanzamento partono a peso zero; con un motore più vecchio, che non li dice, valgono zero."""
+    torch.manual_seed(0)
+    setting = {"world": [3, 1, 0, 1, 900, 0], "nation": "Siam"}
+    nations = {**VOCABULARY, "nations": ["India", "Siam"]}
+    victory = [1, 250, 0.5, 0.75, 0.25, 0]
+    for start in (nations, VOCABULARY):
+        for encoder, decision in [(CivEncoder, make_decision()), (CityEncoder, make_build()), (UnitEncoder, make_unit_decision())]:
+            old = DecisionPolicy(encoder(start), hidden=16, embedding=4).eval()
+            new = old.extended({**nations, "victories": ["Scientific", "Time"]})
+            decision = {**decision, **setting}
+            told = {**decision, "victory": victory}
+            before = old(*collate([old.encoder.encode(decision)]))
+            for case in (decision, told):
+                for a, b in zip(before, new(*collate([new.encoder.encode(case)]))):
+                    assert torch.allclose(a, b, atol=1e-5)
+            assert new.encoder.encode(told)[0][-8:].tolist() == [0.0, 1.0, 1.0, 0.5, 0.5, 0.75, 0.25, 0.0]
+            assert new.encoder.encode(decision)[0][-6:].tolist() == [0.0] * 6
+            assert told["victory"] == victory
+
+
+def test_learned_victory_weights_survive_a_new_nation() -> None:
+    """Aggiungere una civiltà sposta le posizioni dello stato, non ciò che la rete ha imparato sulle vittorie."""
+    torch.manual_seed(0)
+    vocabulary = {**VOCABULARY, "nations": ["India", "Siam"], "victories": ["Time"]}
+    old = DecisionPolicy(CivEncoder(vocabulary), hidden=16, embedding=4).eval()
+    new = old.extended({**vocabulary, "nations": ["India", "Siam", "Illyria"]})
+    decision = {**make_decision(), "world": [3, 1, 0, 1, 900, 0], "nation": "Siam", "victory": [1, 100, 0.9, 1.0]}
+    for a, b in zip(old(*collate([old.encoder.encode(decision)])), new(*collate([new.encoder.encode(decision)]))):
+        assert torch.allclose(a, b, atol=1e-5)
