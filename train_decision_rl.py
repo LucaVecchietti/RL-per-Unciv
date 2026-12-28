@@ -11,7 +11,7 @@ import pickle
 import time
 import zlib
 from pathlib import Path
-from typing import Optional
+from typing import Any, Iterable, Optional
 
 import numpy as np
 import torch
@@ -51,12 +51,12 @@ def compact(decision: dict, policy: DecisionPolicy) -> dict:
     return {"action": decision["action"], "encoded": (state.astype(np.float16), ids, features.astype(np.float16))}
 
 
-def pack(decisions: list[dict]) -> bytes:
-    """Comprime le decisioni di una partita: sono quasi tutte zeri, e quelle di un ciclo intero occuperebbero oltre 2 GB."""
-    return zlib.compress(pickle.dumps(decisions, protocol=pickle.HIGHEST_PROTOCOL), 1)
+def pack(data: Any) -> bytes:
+    """Comprime decisioni (di una partita o una sola): sono quasi tutte zeri, e quelle di un ciclo intero occuperebbero oltre 2 GB."""
+    return zlib.compress(pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL), 1)
 
 
-def unpack(data: bytes) -> list[dict]:
+def unpack(data: bytes) -> Any:
     """Inverso di `pack`."""
     return pickle.loads(zlib.decompress(data))
 
@@ -85,19 +85,21 @@ def win_chances(policy: DecisionPolicy, rows: list, size: int = BLOCK) -> np.nda
 
 
 @torch.no_grad()
-def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: list[tuple[list[dict], dict]],
+def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: Iterable[tuple[list[dict], dict]],
                 lam: float, size: int = BLOCK) -> dict:
     """
     Prepara l'aggiornamento dalle partite giocate (decisioni complete, ridotte da `compact` o estratte da `sample_game`).
 
-    Le decisioni restano una per una in "rows": un tensore unico avrebbe per tutte la larghezza dell'elenco più lungo.
+    Le decisioni restano una per una in "rows", compresse da `pack`: un tensore unico avrebbe per tutte la larghezza
+    dell'elenco più lungo. `games` può essere un generatore, così le partite si decomprimono una alla volta.
     """
-    encoded, actions, gains, targets = [], [], [], []
+    encoded, actions, gains, targets, widest = [], [], [], [], 0
     for decisions, result in games:
         if not decisions:
             continue
         rows = [d["encoded"] if "encoded" in d else policy.encoder.encode(d) for d in decisions]
-        encoded += rows
+        encoded += [pack(row) for row in rows]
+        widest = max(widest, max(len(ids) for _, ids, _ in rows))
         actions += [d["action"] for d in decisions]
         if "gain" in decisions[0]:
             gains.append(np.array([d["gain"] for d in decisions]))
@@ -109,9 +111,9 @@ def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: list[t
         targets.append(np.clip(values + gain, 0.0, 1.0))
     action = torch.tensor(actions)
     old = torch.zeros(len(encoded))
-    known = torch.zeros(len(encoded), max(len(ids) for _, ids, _ in encoded))
+    known = torch.zeros(len(encoded), widest)
     for i in range(0, len(encoded), size):
-        inputs = collate(encoded[i:i + size])
+        inputs = collate([unpack(row) for row in encoded[i:i + size]])
         width = inputs[1].shape[1]
         logs = F.log_softmax(policy(*inputs)[0], dim=1)
         old[i:i + size] = logs.gather(1, action[i:i + size, None])[:, 0]
@@ -123,28 +125,36 @@ def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: list[t
 
 
 def update(policy: DecisionPolicy, optimizer: torch.optim.Optimizer, batch: dict,
-           hyper: dict) -> dict[str, float]:
-    """Alcune epoche di PPO, con penalità per l'allontanamento dal maestro."""
+           hyper: dict, size: int = BLOCK) -> dict[str, float]:
+    """
+    Alcune epoche di PPO, con penalità per l'allontanamento dal maestro.
+
+    Ogni passo usa `batch_size` decisioni, ma i gradienti si sommano a gruppi di `size`: stesso passo, molta meno memoria.
+    """
     policy.train()
-    kl = torch.zeros(())
+    kl = 0.0
     for _ in range(hyper["epochs"]):
         for index in torch.randperm(len(batch["action"])).split(hyper["batch_size"]):
-            part = {k: v[index] for k, v in batch.items() if k != "rows"}
-            states, ids, features, mask = collate([batch["rows"][i] for i in index.tolist()])
-            logits, value = policy(states, ids, features, mask)
-            logs = F.log_softmax(logits, dim=1)
-            ratio = (logs.gather(1, part["action"][:, None])[:, 0] - part["old"]).exp()
-            clipped = ratio.clamp(1 - hyper["clip"], 1 + hyper["clip"])
-            actor = -torch.min(ratio * part["gain"], clipped * part["gain"]).mean()
-            kl = (logs.exp() * (logs - part["reference"][:, :mask.shape[1]])).masked_fill(~mask, 0.0).sum(1).mean()
-            loss = (actor + hyper["value_weight"] * F.binary_cross_entropy_with_logits(value, part["target"])
-                    + hyper["reference_weight"] * kl)
             optimizer.zero_grad()
-            loss.backward()
+            kl = 0.0
+            for group in index.split(size):
+                part = {k: v[group] for k, v in batch.items() if k != "rows"}
+                states, ids, features, mask = collate([unpack(batch["rows"][i]) for i in group.tolist()])
+                logits, value = policy(states, ids, features, mask)
+                logs = F.log_softmax(logits, dim=1)
+                ratio = (logs.gather(1, part["action"][:, None])[:, 0] - part["old"]).exp()
+                clipped = ratio.clamp(1 - hyper["clip"], 1 + hyper["clip"])
+                actor = -torch.min(ratio * part["gain"], clipped * part["gain"]).mean()
+                distance = (logs.exp() * (logs - part["reference"][:, :mask.shape[1]])).masked_fill(~mask, 0.0).sum(1).mean()
+                loss = (actor + hyper["value_weight"] * F.binary_cross_entropy_with_logits(value, part["target"])
+                        + hyper["reference_weight"] * distance)
+                share = len(group) / len(index)
+                (loss * share).backward()
+                kl += distance.item() * share
             torch.nn.utils.clip_grad_norm_(policy.parameters(), hyper["max_grad_norm"])
             optimizer.step()
     policy.eval()
-    return {"kl_maestro": kl.item()}
+    return {"kl_maestro": kl}
 
 
 if __name__ == "__main__":
@@ -215,7 +225,7 @@ if __name__ == "__main__":
         torch.set_num_threads(cfg["workers"])
         report = {}
         for domain, policy in policies.items():
-            batch = build_batch(policy, references[domain], [(unpack(decisions[domain]), result) for decisions, result in games],
+            batch = build_batch(policy, references[domain], ((unpack(decisions[domain]), result) for decisions, result in games),
                                 hyper["lambda"])
             kl = update(policy, optimizers[domain], batch, hyper)["kl_maestro"]
             report["kl_maestro" if len(domains) == 1 else f"kl_{domain}"] = kl

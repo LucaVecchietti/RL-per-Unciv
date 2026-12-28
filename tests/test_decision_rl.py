@@ -82,3 +82,21 @@ def test_pack_keeps_the_decisions_and_shrinks_them() -> None:
         assert (after["action"], after["gain"]) == (before["action"], before["gain"])
         assert all(np.array_equal(a, b) and a.dtype == b.dtype for a, b in zip(after["encoded"], before["encoded"], strict=True))
     assert unpack(pack([])) == []
+
+
+def test_update_in_groups_takes_the_same_step() -> None:
+    torch.manual_seed(0)
+    start = DecisionPolicy(CivEncoder(VOCABULARY), hidden=16, embedding=4).eval()
+    wide = {**make_decision(options=(("Pottery", 1), ("Mining", 2), ("Agriculture", 3))), "action": 2}
+    games = [([{**make_decision(opponent=[i] * 10), "action": i % 2}, wide], {"won": i % 3 == 0}) for i in range(20)]
+    results = []
+    for size in (3, 64):
+        policy = copy.deepcopy(start)
+        batch = build_batch(policy, start, (game for game in games), 0.95)
+        torch.manual_seed(1)
+        kl = update(policy, torch.optim.SGD(policy.parameters(), lr=0.1), batch, {**HYPER, "reference_weight": 0.1}, size)
+        results.append((policy.state_dict(), kl["kl_maestro"]))
+    (grouped, grouped_kl), (whole, whole_kl) = results
+    assert grouped_kl == pytest.approx(whole_kl, abs=1e-5)
+    assert all(torch.allclose(grouped[k], whole[k], atol=1e-5) for k in whole)
+    assert any(not torch.allclose(whole[k], v, atol=1e-4) for k, v in start.state_dict().items())
