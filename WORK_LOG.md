@@ -203,6 +203,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **Esito `tempi`** (stesse 240 partite, velocità varie, vittoria a tempo e mod): `tempi` 93 vinte e 67 eliminazioni, `nuovo` 97 e 77, AI integrata 44. `tempi` - `nuovo` -1,7 punti (errore standard 3,5): parità, si tiene `nuovo`. Contro l'AI integrata +20,4 (3,2).
 - Ricompensa a fine partita (`outcome`, `decision.rl.defeat`): vittoria 1, sconfitta da vivi 0,1-0,3 secondo il punteggio rispetto al primo rivale, eliminazione al massimo 0,1 in proporzione ai turni resistiti. Il registro RL riporta anche `outcome` ed `eliminated`.
 - Attivato il motore con turni rimasti e avanzamento verso le vittorie (`Unciv-5.0.10.jar`). RL notturno `piazza_*` da `nuovo_*` con ingressi e ricompensa nuovi. I due cambiamenti sono provati insieme: un eventuale guadagno non dirà quale dei due conta.
+- `run_games` si adatta alla memoria (`decision.memory`, `src/utils/memory.py`): sotto 3,5 GB liberi gioca una partita alla volta e chiude le JVM in attesa, poi risale a 3 da solo.
 - TODO: confrontare `piazza` con `tempi_nuovo` e adottarlo solo se migliore (allora aggiornare anche `Unciv-5.0.10-agente.jar`); analizzare le eliminazioni (77 su 240, mediana a circa metà della durata massima).
 
 ### Motore versionato
