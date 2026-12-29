@@ -15,29 +15,50 @@ _DILATIONS = (1, 1, 2, 4)  # ogni casella finisce per vedere le altre entro 8
 class View:
     """Ciò che si vede in un turno. La mappa resta compressa: un ciclo di RL ne conserva decine di migliaia."""
 
-    __slots__ = ("width", "height", "rivals", "_packed", "memo")
+    __slots__ = ("width", "height", "rivals", "_packed", "_corner", "_full", "memo")
 
-    def __init__(self, width: int, height: int, packed: bytes, rivals: Sequence[Sequence[float]]) -> None:
+    def __init__(self, width: int, height: int, packed: bytes, rivals: Sequence[Sequence[float]],
+                 corner: tuple[int, int] = (0, 0), full: Optional[int] = None) -> None:
         """
         Args:
             packed: livelli uno dopo l'altro, un byte per cella, compressi con zlib.
             rivals: una riga di numeri per ogni rivale conosciuto.
+            corner: (riga, colonna) da cui comincia, se è un ritaglio della mappa del motore.
+            full: larghezza della mappa del motore, con cui sono numerate le celle; None = `width`.
         """
         self.width, self.height, self._packed = width, height, packed
+        self._corner, self._full = corner, full or width
         self.rivals = np.asarray(rivals, dtype=np.float32)  # vuoto finché non se ne conosce nessuno
         self.memo: dict[int, tuple[torch.Tensor, ...]] = {}  # rete -> ciò che ne ha capito, finché il turno è in corso
 
     @classmethod
     def from_engine(cls, data: dict) -> "View":
-        """Da una riga W del motore."""
-        return cls(data["width"], data["height"], base64.b64decode(data["map"]), data["rivals"])
+        """
+        Da una riga W del motore, tenendo solo il rettangolo esplorato (primo livello).
+
+        Le celle ignote per la rete valgono zero: toglierle non cambia nulla, e nelle mappe grandi sono la maggior parte.
+        """
+        whole = cls(data["width"], data["height"], base64.b64decode(data["map"]), data["rivals"])
+        grid = whole.grid()
+        rows, columns = grid[0].any(1).nonzero()[0], grid[0].any(0).nonzero()[0]
+        if not len(rows):
+            return whole
+        top, left = int(rows[0]), int(columns[0])
+        part = grid[:, top:rows[-1] + 1, left:columns[-1] + 1]
+        return cls(part.shape[2], part.shape[1], zlib.compress(part.tobytes(), 1), whole.rivals, (top, left), whole.width)
 
     def grid(self) -> np.ndarray:
         """Mappa (livelli, righe, colonne), un byte per cella."""
         return np.frombuffer(zlib.decompress(self._packed), dtype=np.uint8).reshape(-1, self.height, self.width)
 
+    def locate(self, cells: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(righe, colonne) in `grid` delle celle numerate dal motore; -1 dove non c'è una cella o non è mai stata vista."""
+        rows, columns = cells // self._full - self._corner[0], cells % self._full - self._corner[1]
+        inside = (cells >= 0) & (rows >= 0) & (rows < self.height) & (columns >= 0) & (columns < self.width)
+        return np.where(inside, rows, -1), np.where(inside, columns, -1)
+
     def __reduce__(self) -> tuple:
-        return View, (self.width, self.height, self._packed, self.rivals)
+        return View, (self.width, self.height, self._packed, self.rivals, self._corner, self._full)
 
 
 class Look(NamedTuple):
@@ -118,7 +139,7 @@ class SightNet(nn.Module):
         raw = np.zeros((len(views), self.scales.shape[1], height, width), dtype=np.float32)
         for row, view in zip(raw, views):
             row[:, :view.height, :view.width] = view.grid()
-        maps = torch.from_numpy(raw) / self.scales
+        maps = (torch.from_numpy(raw) / self.scales).contiguous(memory_format=torch.channels_last)  # ordine più veloce per le convoluzioni
         explored = (maps[:, :1] > 0).float()
         x = F.relu(self.stem(maps)) * explored
         for layer in self.layers:  # le celle ignote restano a zero, altrimenti lo spazio aggiunto sporcherebbe i bordi
@@ -162,7 +183,8 @@ class SightNet(nn.Module):
         cells = np.full((len(looks), 1 + options), -1, dtype=np.int64)  # prima la cella della decisione, poi quelle delle opzioni
         for target, look in zip(cells, looks):
             flat = np.concatenate([[look.at], look.cells])
-            target[:len(flat)] = np.where(flat < 0, -1, flat // look.view.width * width + flat % look.view.width)
+            rows, columns = look.view.locate(flat)
+            target[:len(flat)] = np.where(rows < 0, -1, rows * width + columns)
         where = torch.from_numpy(cells)
         local = maps.flatten(2).transpose(1, 2)[index[:, None], where.clamp(min=0)] * (where >= 0).unsqueeze(-1)
         return self.to_state(torch.cat([summaries[index], local[:, 0]], dim=1)), self.to_option(local[:, 1:])

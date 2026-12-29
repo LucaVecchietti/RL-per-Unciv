@@ -169,3 +169,22 @@ def test_networks_updated_together_all_learn_from_their_own_decisions() -> None:
     distances = train_domains(policies, {d: p.extended(SIGHTED) for d, p in policies.items()}, optimizers, [(packed, {"won": True}, seen)], hyper)
     assert set(distances) == {"city", "unit"}
     assert all(not torch.equal(before[d], p.sight.to_state.weight) for d, p in policies.items())
+
+
+def test_keeping_only_the_explored_part_changes_nothing() -> None:
+    """Il ritaglio della parte esplorata dà gli stessi risultati della mappa intera, anche per le caselle ignote."""
+    _, new, decision = sighted(UnitEncoder, make_unit_decision())
+    awaken(new)
+    grid = np.random.default_rng(3).integers(0, 6, (2, 9, 11), dtype=np.uint8)
+    grid[0] = 0
+    grid[0, 2:5, 6:9] = 1
+    grid[0, 3, 7] = 0  # un buco nella parte esplorata
+    grid[1] *= grid[0]
+    whole = View(11, 9, zlib.compress(grid.tobytes()), [[100, 1]])
+    part = View.from_engine({"width": 11, "height": 9, "map": base64.b64encode(zlib.compress(grid.tobytes())).decode(), "rivals": [[100, 1]]})
+    assert (part.width, part.height) == (3, 3)
+    seen, hole, unknown = 2 * 11 + 8, 3 * 11 + 7, 5
+    cells = [[seen, hole, unknown, -1][i % 4] for i in range(len(decision["options"]))]
+    a, b = (new(*collate([new.encode({**decision, "view": view, "at": 4 * 11 + 6, "cells": cells})])) for view in (whole, pickle.loads(pickle.dumps(part))))
+    for x, y in zip(a, b):
+        assert torch.allclose(x, y, atol=1e-5)
