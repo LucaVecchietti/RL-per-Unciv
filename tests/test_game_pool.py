@@ -1,5 +1,6 @@
 """Test delle partite in parallelo quando la memoria è poca."""
 
+import os
 import threading
 import time
 
@@ -56,3 +57,30 @@ def test_enough_memory_plays_together(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_free_memory_is_plausible() -> None:
     free = free_memory_mb()
     assert free is None or 0 < free < 10_000_000
+
+
+def fake_player(config: dict, payload: dict):
+    """Compito di prova: riporta processo e payload, fallisce su un seed, può far morire il processo."""
+    def task(game: object, seed: int) -> dict:
+        if seed == payload.get("broken"):
+            raise game_pool.EngineError("rotta")
+        if seed == payload.get("deadly"):
+            os._exit(3)
+        time.sleep(0.2)
+        return {"seed": seed, "process": os.getpid(), "gift": payload["gift"]}
+    return task
+
+
+def test_each_game_has_its_own_process() -> None:
+    config = {"decision": {"jar_path": "assente.jar", "timeout": 1}}  # la JVM parte solo alla prima domanda, che qui non c'è
+    results = dict(game_pool.run_games_apart(config, range(8), fake_player, {"gift": [1, 2], "broken": 5}, 3))
+    assert set(results) == set(range(8)) - {5}  # quella rotta si salta
+    processes = {r["process"] for r in results.values()}
+    assert 1 < len(processes) <= 3 and os.getpid() not in processes
+    assert all(r["seed"] == seed and r["gift"] == [1, 2] for seed, r in results.items())
+
+
+def test_a_dead_process_is_reported_instead_of_waiting_forever() -> None:
+    config = {"decision": {"jar_path": "assente.jar", "timeout": 1}}
+    with pytest.raises(RuntimeError, match="codice 3"):
+        list(game_pool.run_games_apart(config, range(4), fake_player, {"gift": 0, "deadly": 1}, 2))

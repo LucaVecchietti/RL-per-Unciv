@@ -216,6 +216,8 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Il test sulle mappe di misura diversa ha trovato un errore (lo spazio aggiunto alla mappa più piccola ne sporcava i bordi), corretto prima dell'uso. 303 test verdi.
 - RL con la vista partito il 29/12 alle 12:45 (dalle reti `minaccia_*`, 9 cicli dopo `piazza_*`). Primo ciclo: 64 partite in 27 minuti, aggiornamento 12,5 minuti contro circa 2 di prima. Ora 4 reti si aggiornano insieme (`decision.rl.update_workers`): 22,6 -> 18,4 s su 6 partite col processore occupato; su un ciclo intero però nessun guadagno: 12 min 43 s. 304 test verdi.
 - La mappa si ritaglia alla parte esplorata prima di darla alla rete e usa l'ordine `channels_last` (106 -> 73 ms per gruppo su mappe 61x61). Uscite identiche su 6 partite vere (differenza massima 3e-8). 305 test verdi.
+- Ritaglio della mappa misurato su un ciclo intero: aggiornamento da 12 min 43 s a 8 min.
+- Con 5 partite ogni motore usava solo 0,64 core: aspettava le reti, tutte in un solo interprete Python. Ora ogni partita di RL e di valutazione ha il suo processo (`run_games_apart`, circa 220 MB l'uno) e la codifica di ogni decisione si fa una volta sola. 307 test verdi.
 - TODO: RL con la vista a partire dalle ultime reti, verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`). Gli ingressi della minaccia non sono stati verificati da soli.
 
 ### Motore versionato

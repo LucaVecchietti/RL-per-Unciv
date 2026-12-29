@@ -417,12 +417,13 @@ class DecisionPolicy(nn.Module):
         return (*self.encoder.encode(decision), *([look] if look else []))
 
     @torch.no_grad()
-    def choose(self, decision: dict, sample: bool = False) -> int:
+    def choose(self, decision: dict, sample: bool = False, remember: bool = False) -> int:
         """
         Indice dell'opzione scelta (la migliore, oppure estratta secondo le probabilità).
 
         Le opzioni che la rete non ha mai conosciuto (altra versione del gioco, mod) non può valutarle: se l'automazione
         ne suggerisce una, o se non ce ne sono altre, vale il suggerimento; altrimenti si sceglie tra quelle conosciute.
+        Con `remember` lascia in `decision["encoded"]` la codifica usata, per chi deve conservarla (se conosce tutte le opzioni).
         """
         options = decision["options"]
         known = [i for i, option in enumerate(options) if option[0] in self.encoder.index]
@@ -433,7 +434,10 @@ class DecisionPolicy(nn.Module):
             decision = {**decision, "options": [options[i] for i in known]}
             if decision.get("cells"):
                 decision["cells"] = [decision["cells"][i] for i in known]
-        logits, _ = self(*collate([self.encode(decision)]))
+        encoded = self.encode(decision)
+        if remember and len(known) == len(options):
+            decision["encoded"] = encoded
+        logits, _ = self(*collate([encoded]))
         if sample:
             return known[int(torch.distributions.Categorical(logits=logits[0]).sample())]
         return known[int(logits[0].argmax())]

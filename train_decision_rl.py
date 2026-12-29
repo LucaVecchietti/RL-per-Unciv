@@ -12,7 +12,7 @@ import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 import numpy as np
 import torch
@@ -22,7 +22,7 @@ from torch.nn import functional as F
 from src.agents.decision_policy import ENCODERS, DecisionAgent, DecisionPolicy, collate
 from src.agents.sight import Look, View, detach_views
 from src.envs.decision_game import DecisionGame
-from src.utils.game_pool import run_games
+from src.utils.game_pool import run_games_apart
 from src.utils.live_view import make_live_view
 from src.utils.pending_games import PendingGames, fingerprint
 from src.utils.scenarios import make_scenario, varied_settings
@@ -68,7 +68,7 @@ def predict(policy: DecisionPolicy, inputs: tuple[torch.Tensor, ...], size: int 
 
 def compact(decision: dict, policy: DecisionPolicy) -> dict:
     """Solo ciò che serve all'aggiornamento: le decisioni complete di 64 partite occuperebbero oltre 1 GB."""
-    state, ids, features, *look = policy.encode(decision)
+    state, ids, features, *look = decision.get("encoded") or policy.encode(decision)
     return {"action": decision["action"], "encoded": (state.astype(np.float16), ids, features.astype(np.float16), *look)}
 
 
@@ -190,6 +190,44 @@ def update(policy: DecisionPolicy, optimizer: torch.optim.Optimizer, batch: dict
     return {"kl_maestro": kl}
 
 
+def game_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], dict]:
+    """
+    Compito di un processo delle partite: gioca con le reti ricevute e restituisce le decisioni già ridotte.
+
+    Args:
+        payload: pickle di (reti da addestrare per ambito, reti degli altri ambiti, partite varie?).
+    """
+    torch.set_num_threads(1)  # durante le partite la CPU serve alle JVM
+    cfg, hyper = config["decision"], config["decision"]["rl"]
+    policies, others, varied = pickle.loads(payload)
+    others = DecisionAgent(others)
+    owner = {kind: p for p in policies.values() for kind in p.encoder.types}
+    views = ["view"] if any(p.sight is not None for p in policies.values()) else []
+    types = list(dict.fromkeys([*owner, *others.types, *views]))
+
+    def choose(decision: dict) -> int:
+        policy = owner.get(decision["type"])
+        return policy.choose(decision, sample=True, remember=True) if policy else others.choose(decision)
+
+    def keep(decision: dict) -> Optional[dict]:
+        policy = owner.get(decision["type"])
+        return {"type": decision["type"], **compact(decision, policy)} if policy else None
+
+    def task(game: DecisionGame, seed: int) -> dict:
+        scenario = make_scenario(varied_settings(cfg), seed) if varied else None
+        decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"], types, choose,
+                                      make_live_view(config, game.slot, "rl"), cfg["live"]["turns"], scenario, keep)
+        limit = (scenario and scenario.max_turns) or cfg["max_turns"]
+        result = {**result, "outcome": outcome(result, limit, hyper["defeat"])}
+        seen: list[View] = []
+        packed = {domain: pack(detach_views(sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["outcome"],
+                                                        hyper["lambda"], hyper["max_decisions"], np.random.default_rng(seed)), seen))
+                  for domain, policy in policies.items()}
+        return {"game": (packed, result, seen)}
+
+    return task
+
+
 def train_domains(policies: dict[str, DecisionPolicy], references: dict[str, DecisionPolicy], optimizers: dict[str, torch.optim.Optimizer],
                   games: list[tuple], hyper: dict) -> dict[str, float]:
     """
@@ -242,12 +280,9 @@ if __name__ == "__main__":
         game.close()
     policies = {d: p.extended(vocabulary, hyper["sight_channels"]) for d, p in policies.items()}
     references = {d: p.extended(vocabulary) for d, p in references.items()}
-    owner = {kind: p for p in policies.values() for kind in p.encoder.types}
-    trained = list(owner)
-    others = DecisionAgent.load(p for p in args.agent.split(",") if p)
-    if set(others.types) & set(trained):
+    others = [DecisionPolicy.load(Path(p)) for p in args.agent.split(",") if p]
+    if {p.encoder.domain for p in others} & set(domains):
         raise SystemExit("--agent contiene una rete dell'ambito da addestrare")
-    views = ["view"] if any(p.sight is not None for p in policies.values()) else []
     optimizers = {d: torch.optim.Adam([{"params": [w for name, w in p.named_parameters() if not name.startswith("sight.")]},
                                        {"params": [w for name, w in p.named_parameters() if name.startswith("sight.")], "lr": hyper["sight_learning_rate"]}],
                                       lr=hyper["learning_rate"]) for d, p in policies.items()}
@@ -257,36 +292,14 @@ if __name__ == "__main__":
     rng = np.random.default_rng()
     deadline, iteration, played, won = time.time() + args.minutes * 60, 0, 0, 0
 
-    def choose(decision: dict) -> int:
-        return (owner[decision["type"]].choose(decision, sample=True) if decision["type"] in owner
-                else others.choose(decision))
-
-    def keep(decision: dict) -> Optional[dict]:
-        policy = owner.get(decision["type"])
-        return {"type": decision["type"], **compact(decision, policy)} if policy else None
-
-    def task(game, seed: int) -> dict:
-        scenario = make_scenario(varied_settings(cfg), seed) if args.varied else None
-        decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
-                                      list(dict.fromkeys([*trained, *others.types, *views])), choose,
-                                      make_live_view(config, game.slot, "rl"), cfg["live"]["turns"],
-                                      scenario, keep)
-        limit = (scenario and scenario.max_turns) or cfg["max_turns"]
-        result = {**result, "outcome": outcome(result, limit, hyper["defeat"])}
-        seen: list[View] = []
-        packed = {domain: pack(detach_views(sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["outcome"],
-                                                        hyper["lambda"], hyper["max_decisions"], np.random.default_rng(seed)), seen))
-                  for domain, policy in policies.items()}
-        return {"game": (packed, result, seen)}
-
     while time.time() < deadline:
         iteration += 1
-        torch.set_num_threads(1)  # durante le partite la CPU serve alle JVM
         seeds = rng.integers(hyper["seeds_start"], hyper["seeds_end"], hyper["games_per_update"]).tolist()
         seeds, done = pending.begin(fingerprint(policies.values()), seeds)
         if done:
             print(f"riprese {len(done)} partite del ciclo interrotto", flush=True)
-        for seed, r in run_games(config, [seed for seed in seeds if seed not in done], task, cfg["workers"]):
+        for seed, r in run_games_apart(config, [seed for seed in seeds if seed not in done], game_player,
+                                       pickle.dumps((policies, others, args.varied)), cfg["workers"]):
             done[seed] = r["game"]
             pending.add(seed, r["game"])
         games = list(done.values())
