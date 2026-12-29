@@ -11,7 +11,7 @@ import torch
 from src.agents.decision_policy import CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, UnitEncoder, collate
 from src.agents.sight import HexConv, Look, SightNet, View, detach_views, look_of
 from tests.test_decisions import VOCABULARY, make_build, make_decision, make_unit_decision
-from train_decision_rl import build_batch, compact, pack, restore, sample_game, train_domains, update
+from train_decision_rl import build_batch, compact, pack, restore, sample_game, signals, train_domains, update
 
 SIGHTED = {**VOCABULARY, "layers": [["explored", 1], ["food", 5]], "cards": ["force", "war"]}
 HYPER = {"epochs": 1, "batch_size": 8, "clip": 0.2, "value_weight": 0.5, "reference_weight": 0.02, "max_grad_norm": 0.5}
@@ -188,3 +188,34 @@ def test_keeping_only_the_explored_part_changes_nothing() -> None:
     a, b = (new(*collate([new.encode({**decision, "view": view, "at": 4 * 11 + 6, "cells": cells})])) for view in (whole, pickle.loads(pickle.dumps(part))))
     for x, y in zip(a, b):
         assert torch.allclose(x, y, atol=1e-5)
+
+
+def test_signals_tell_whether_the_network_learns_and_uses_the_view() -> None:
+    """Vista ancora muta: nessuna scelta dipende dalla mappa. Risvegliata sì. Le misure non cambiano la rete né lasciano gradienti."""
+    _, policy, decision = sighted(UnitEncoder, make_unit_decision())
+    reference = policy.extended(SIGHTED)
+    games = []
+    for won in (True, False):
+        seen: list[View] = []
+        rows = [compact({**decision, "view": make_view(seed=int(won)), "action": 0 if won else 1}, policy) for _ in range(8)]
+        games.append((detach_views(rows, seen), {"won": won}, seen))
+    hyper = {**HYPER, "reference_weight": 0.02, "measure_decisions": 100}
+    before = {k: v.clone() for k, v in policy.state_dict().items()}
+    batch = build_batch(policy, reference, iter(games), 0.95)
+    mute = signals(policy, batch, hyper, size=3)
+    assert all(torch.equal(before[k], v) for k, v in policy.state_dict().items())
+    assert all(w.grad is None or not w.grad.any() for w in policy.parameters())
+    assert mute["sight_use"] == pytest.approx(0.0, abs=1e-6) and mute["skill"] == pytest.approx(mute["skill_blind"], abs=1e-5)
+    assert mute["brake"] == pytest.approx(0.0, abs=1e-5) and mute["push"] > 0.0  # uguale al maestro: il freno non tira
+    assert 0.0 <= mute["entropy"] <= 1.0 + 1e-6 and -1.0 <= mute["agreement"] <= 1.0 + 1e-6
+
+    awaken(policy)
+    awake = signals(policy, build_batch(policy, reference, iter(games), 0.95), hyper, size=3)
+    assert awake["sight_use"] > 0.0 and awake["brake"] > 0.0
+
+    optimizer = torch.optim.Adam(policy.parameters(), lr=0.01)
+    for _ in range(20):
+        update(policy, optimizer, build_batch(policy, reference, iter(games), 0.95), {**hyper, "reference_weight": 0.0})
+    learned = signals(policy, build_batch(policy, reference, iter(games), 0.95), hyper)
+    assert learned["skill"] > max(0.5, awake["skill"]) and learned["skill"] > learned["skill_blind"]  # l'esito si legge solo dalla mappa
+    assert signals(policy, batch, HYPER) == {}

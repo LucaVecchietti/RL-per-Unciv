@@ -219,6 +219,9 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Ritaglio della mappa misurato su un ciclo intero: aggiornamento da 12 min 43 s a 8 min.
 - Con 5 partite ogni motore usava solo 0,64 core: aspettava le reti, tutte in un solo interprete Python. Ora ogni partita di RL e di valutazione ha il suo processo (`run_games_apart`, circa 220 MB l'uno) e la codifica di ogni decisione si fa una volta sola. 307 test verdi.
 - 29/12 16:10: addestramento chiuso da Claude Code per poca memoria (3,5 GB liberi): i processi delle partite erano cresciuti da 3 a 4,8 GB tenendo tutte le decisioni della partita. Ora ne tengono solo il campione (`GameSample`), e la stima di vittoria si riusa invece di ricalcolarla. Soglia `min_free_mb` da 3500 a 4000. 308 test verdi. Ripresi 35 partite del ciclo.
+- Indicatori di apprendimento per rete e per ciclo (`signals` in `train_decision_rl.py`, `decision.rl.measure_decisions`): previsione della vittoria con e senza la vista, incertezza delle scelte, spinta delle partite, freno verso il maestro, accordo della spinta tra partite diverse, uso della vista.
+- Prima lettura su 30-36 partite: nascondendo la mappa cambia lo 0-3% delle scelte; acquisti, unità, governo, gestione e città-stato quasi senza esplorazione (incertezza 1-5%); il freno è quasi sempre molto più debole della spinta; accordo tra partite diverse vicino a zero o negativo (misurato così su city, civ, unit, buy): spinta quasi tutta rumore.
+- `IndexOutOfBoundsException` a 100009: probabile causa nel generatore di mappe di Unciv (`Region.updateTiles` lascia 99999 se una regione resta senza caselle), non nella nostra patch. Partita saltata, nessun intervento.
 - TODO: RL con la vista a partire dalle ultime reti, verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`). Gli ingressi della minaccia non sono stati verificati da soli.
 
 ### Motore versionato

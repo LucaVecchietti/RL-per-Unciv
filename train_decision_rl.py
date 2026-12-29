@@ -157,15 +157,17 @@ def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: Iterab
     Le decisioni restano una per una in "rows", compresse da `pack`: un tensore unico avrebbe per tutte la larghezza
     dell'elenco più lungo. `games` può essere un generatore, così le partite si decomprimono una alla volta.
     """
-    encoded, actions, gains, targets, widest = [], [], [], [], 0
+    encoded, actions, gains, targets, outcomes, origin, widest = [], [], [], [], [], [], 0
     views: list[View] = []
-    for decisions, result, *seen in games:
+    for number, (decisions, result, *seen) in enumerate(games):
         if not decisions:
             continue
         rows = [restore(d["encoded"], *seen) if seen else d["encoded"] if "encoded" in d else policy.encode(d) for d in decisions]
         encoded += [pack(row["encoded"]) for row in detach_views([{"encoded": row} for row in rows], views)]
         widest = max(widest, max(len(row[1]) for row in rows))
         actions += [d["action"] for d in decisions]
+        outcomes += [float(result.get("outcome", result["won"]))] * len(decisions)
+        origin += [number] * len(decisions)
         if "gain" in decisions[0]:
             gains.append(np.array([d["gain"] for d in decisions]))
             targets.append(np.array([d["target"] for d in decisions]))
@@ -184,9 +186,77 @@ def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: Iterab
         old[i:i + size] = logs.gather(1, action[i:i + size, None])[:, 0]
         known[i:i + size, :width] = F.log_softmax(reference(*inputs)[0], dim=1)
     gain = torch.tensor(np.concatenate(gains), dtype=torch.float32)
-    return {"rows": encoded, "views": views, "action": action, "old": old, "reference": known,
+    return {"rows": encoded, "views": views, "action": action, "old": old, "reference": known, "outcome": torch.tensor(outcomes),
+            "game": torch.tensor(origin),
             "gain": (gain - gain.mean()) / (gain.std() + 1e-8),
             "target": torch.tensor(np.concatenate(targets), dtype=torch.float32)}
+
+
+def _flat_gradient(policy: DecisionPolicy) -> torch.Tensor:
+    """Gradienti di tutta la rete in un solo vettore; li azzera."""
+    flat = torch.cat([(torch.zeros_like(w) if w.grad is None else w.grad).flatten() for w in policy.parameters()])
+    policy.zero_grad()
+    return flat
+
+
+def _skill(chance: torch.Tensor, outcome: torch.Tensor) -> float:
+    """1 = previsione perfetta dell'esito, 0 = come dire sempre l'esito medio, sotto zero = peggio."""
+    return 1.0 - ((chance - outcome) ** 2).mean().item() / max(outcome.var(unbiased=False).item(), 1e-8)
+
+
+def signals(policy: DecisionPolicy, batch: dict, hyper: dict, size: int = BLOCK) -> dict[str, float]:
+    """
+    Indicatori di apprendimento, da misurare prima di `update`: le partite del ciclo sono ancora nuove per la rete.
+
+    - skill: quanto la stima di vittoria prevede l'esito vero (`_skill`)
+    - entropy: incertezza nelle scelte, da 0 (sempre sicura) a 1 (a caso)
+    - push, brake: forza con cui le partite e il freno verso il maestro spostano la rete
+    - agreement: accordo (coseno) tra le spinte di due gruppi di partite diverse; vicino a 0 la spinta è quasi solo rumore
+    - skill_blind, sight_use: solo se la rete vede; previsione senza la vista, e quota di scelte che cambia nascondendola
+
+    Usa `measure_decisions` decisioni estratte a caso; 0 o assente = nessuna misura.
+    """
+    count = hyper.get("measure_decisions", 0) // 2
+    order = torch.randperm(len(batch["action"]))
+    halves = [order[batch["game"][order] % 2 == side][:count] for side in (0, 1)]
+    if not all(len(half) for half in halves):  # nessuna misura richiesta, o una partita sola
+        return {}
+    index = torch.cat(halves)
+    sees = policy.sight is not None and bool(batch["views"])
+    chances, blind, uncertainty, change = [], [], [], []
+    push, brake = [], torch.zeros(sum(w.numel() for w in policy.parameters()))
+    policy.zero_grad()
+    for half in halves:
+        actor_total = torch.zeros_like(brake)
+        for group in half.split(size):
+            inputs = collate([restore(unpack(batch["rows"][i]), batch["views"]) for i in group.tolist()])
+            mask, share = inputs[3], len(group) / len(half)
+            logits, value = policy(*inputs)
+            logs = F.log_softmax(logits, dim=1)
+            ratio = (logs.gather(1, batch["action"][group, None])[:, 0] - batch["old"][group]).exp()
+            distance = (logs.exp() * (logs - batch["reference"][group, :mask.shape[1]])).masked_fill(~mask, 0.0).sum(1).mean()
+            (-(ratio * batch["gain"][group]).mean() * share).backward(retain_graph=True)
+            actor_total += _flat_gradient(policy)
+            (hyper["reference_weight"] * distance * share / 2).backward()
+            brake += _flat_gradient(policy)
+            with torch.no_grad():
+                options = mask.sum(1)
+                entropy = -(logs.exp() * logs).masked_fill(~mask, 0.0).sum(1)
+                uncertainty.append((entropy / options.clamp(min=2).log())[options > 1])
+                chances.append(torch.sigmoid(value))
+                if sees:
+                    hidden_logits, hidden_value = policy(*inputs[:4])
+                    blind.append(torch.sigmoid(hidden_value))
+                    change.append((logs.exp() - F.softmax(hidden_logits, dim=1)).abs().sum(1) / 2)
+        push.append(actor_total)
+    outcome = batch["outcome"][index]
+    uncertain = torch.cat(uncertainty)
+    result = {"skill": _skill(torch.cat(chances).detach(), outcome), "entropy": uncertain.mean().item() if len(uncertain) else 0.0,
+              "push": ((push[0] + push[1]) / 2).norm().item(), "brake": brake.norm().item(),
+              "agreement": F.cosine_similarity(push[0], push[1], dim=0).item()}
+    if sees:
+        result |= {"skill_blind": _skill(torch.cat(blind), outcome), "sight_use": torch.cat(change).mean().item()}
+    return result
 
 
 def update(policy: DecisionPolicy, optimizer: torch.optim.Optimizer, batch: dict,
@@ -266,7 +336,7 @@ def game_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], d
 
 
 def train_domains(policies: dict[str, DecisionPolicy], references: dict[str, DecisionPolicy], optimizers: dict[str, torch.optim.Optimizer],
-                  games: list[tuple], hyper: dict) -> dict[str, float]:
+                  games: list[tuple], hyper: dict) -> dict[str, dict[str, float]]:
     """
     Aggiorna una rete per ambito, `update_workers` insieme con `update_threads` thread ciascuna: le reti sono piccole e
     indipendenti, e molti thread su una sola rendono poco.
@@ -275,13 +345,14 @@ def train_domains(policies: dict[str, DecisionPolicy], references: dict[str, Dec
         games: (decisioni compresse per ambito, esito, viste) di ogni partita.
 
     Returns:
-        Distanza dal maestro di ogni ambito.
+        Per ogni ambito, distanza dal maestro ("kl") e indicatori di `signals`.
     """
-    def train(domain: str) -> float:
+    def train(domain: str) -> dict[str, float]:
         torch.set_num_threads(hyper["update_threads"])  # vale per il thread che la chiama
         batch = build_batch(policies[domain], references[domain], ((unpack(decisions[domain]), result, seen) for decisions, result, seen in games),
                             hyper["lambda"])
-        return update(policies[domain], optimizers[domain], batch, hyper)["kl_maestro"]
+        measured = signals(policies[domain], batch, hyper)
+        return {"kl": update(policies[domain], optimizers[domain], batch, hyper)["kl_maestro"], **measured}
 
     with ThreadPoolExecutor(hyper["update_workers"]) as pool:
         return dict(zip(policies, pool.map(train, policies)))
@@ -343,8 +414,8 @@ if __name__ == "__main__":
         del done
         if not games:
             raise RuntimeError("nessuna partita completata")
-        report = {"kl_maestro" if len(domains) == 1 else f"kl_{domain}": kl
-                  for domain, kl in train_domains(policies, references, optimizers, games, hyper).items()}
+        report = {"kl_maestro" if len(domains) == 1 and name == "kl" else name if len(domains) == 1 else f"{name}_{domain}": value
+                  for domain, values in train_domains(policies, references, optimizers, games, hyper).items() for name, value in values.items()}
         for domain, policy in policies.items():
             policy.save(folder / f"rl_{domain}_latest.pt")
         pending.clear()
