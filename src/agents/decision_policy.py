@@ -74,7 +74,7 @@ class CivEncoder:
     @property
     def setting_size(self) -> int:
         """Dimensione di `_setting`: 0 per le reti nate per il solo duello, che non hanno l'elenco delle civiltà."""
-        return (_WORLD + len(self.vocabulary["nations"]) if "nations" in self.vocabulary else 0) + len(self._victory_index)
+        return (_WORLD + len(self.vocabulary["nations"]) if "nations" in self.vocabulary else 0) + len(self._victory_index) + len(self._threat_index)
 
     @property
     def _victory_index(self) -> dict[object, int]:
@@ -85,7 +85,7 @@ class CivEncoder:
         return {name: i for i, name in enumerate(names)}
 
     def _victory(self, decision: dict) -> list[np.ndarray]:
-        """Quanto manca alle vittorie; zeri se il motore non lo dice. Sempre in fondo allo stato."""
+        """Quanto manca alle vittorie; zeri se il motore non lo dice. In fondo allo stato, prima della minaccia."""
         size = len(self._victory_index)
         if not size:
             return []
@@ -93,12 +93,22 @@ class CivEncoder:
         values[1] /= 500
         return [values]
 
+    @property
+    def _threat_index(self) -> dict[str, int]:
+        """Posizioni di `RlThreat.describe`: forza, vicinanza e numero dei rivali, difese nostre. Vuoto = rete più vecchia."""
+        return {name: i for i, name in enumerate(self.vocabulary.get("threats", []))}
+
+    def _threat(self, decision: dict) -> list[np.ndarray]:
+        """Quanto siamo in pericolo; zeri se il motore non lo dice. Sempre in fondo allo stato."""
+        size = len(self._threat_index)
+        return [_squash(decision.get("threat") or [0.0] * size)] if size else []
+
     def _setting(self, decision: dict) -> list[np.ndarray]:
         """In che partita siamo: rivali, mappa e civiltà. Sempre in coda allo stato (vedi `DecisionPolicy.extended`)."""
         if "nations" not in self.vocabulary:
-            return self._victory(decision)
+            return [*self._victory(decision), *self._threat(decision)]
         nations = {name: i for i, name in enumerate(self.vocabulary["nations"])}
-        return [_squash(decision["world"]), _owned(nations, [decision["nation"]]), *self._victory(decision)]
+        return [_squash(decision["world"]), _owned(nations, [decision["nation"]]), *self._victory(decision), *self._threat(decision)]
 
     @property
     def state_size(self) -> int:
@@ -113,11 +123,13 @@ class CivEncoder:
         """Un'etichetta per ogni posizione dello stato, uguale tra encoder con vocabolari diversi: (blocco, nome) oppure un numero."""
         blocks = self._named_blocks()
         blocks = list(enumerate(blocks))
-        end = self.state_size - len(self._victory_index)
+        threat = self.state_size - len(self._threat_index)
+        end = threat - len(self._victory_index)
         if "nations" in self.vocabulary:
             nations = {name: i for i, name in enumerate(self.vocabulary["nations"])}
             blocks.append((len(blocks), (end - len(nations), nations)))
         blocks.append(("victory", (end, self._victory_index)))
+        blocks.append(("threat", (threat, self._threat_index)))
         labels: list[object] = [None] * self.state_size
         for block, (start, index) in blocks:
             for name, i in index.items():
@@ -407,7 +419,7 @@ class DecisionPolicy(nn.Module):
 
     def extended(self, vocabulary: dict) -> "DecisionPolicy":
         """
-        Copia che conosce anche i nomi di `vocabulary` (altra versione, mod) e riceve la descrizione della partita (civiltà, rivali, mappa, avanzamento verso le vittorie).
+        Copia che conosce anche i nomi di `vocabulary` (altra versione, mod) e riceve la descrizione della partita (civiltà, rivali, mappa, avanzamento verso le vittorie, minacce).
 
         Con i soli nomi di prima le scelte non cambiano. Una voce nuova parte uguale a quella a cui somiglia
         (`vocabulary["similar"]`: ciò che sostituisce); senza somiglianze parte neutra: ingresso a zero e opzione media.

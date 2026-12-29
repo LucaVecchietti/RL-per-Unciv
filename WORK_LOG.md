@@ -207,7 +207,11 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Le partite del ciclo di RL si salvano una per una (`src/utils/pending_games.py`, cartella `rl_ciclo_*`) e si riprendono solo se le reti sono le stesse. Prima un'interruzione perdeva il ciclo intero: il 28/12 è andata persa un'ora (22:08-23:07) con Minecraft aperto.
 - Notte 28-29/12: 14 cicli di RL (895 partite), 6 partite insieme con il PC libero (circa 160 partite l'ora). Una partita saltata: "No Continents on this map!" (generatore di mappe di Unciv).
 - Verifica sulle stesse 240 partite: `piazza` 102 vinte e 61 eliminazioni, `nuovo` 97 e 77, `tempi` 93 e 67, AI integrata 44 e 65. Contro `nuovo`: vittorie +2,1 punti (errore standard 3,6), eliminazioni -6,7 (3,4). Il guadagno di vittorie non è dimostrato: `piazza` non è adottato, resta `nuovo`; l'RL riprende da `piazza`.
-- TODO: analizzare le eliminazioni con le partite tracciate (guerre, forza, città per turno); poi RL da `piazza` e nuova verifica (se adottato, aggiornare anche `Unciv-5.0.10-agente.jar`).
+- Eliminazioni analizzate su 122 partite tracciate di `piazza` (40 eliminazioni): 38 ultime guerre su 40 non dichiarate da noi; al turno 75 (velocità Quick) forza mediana 0,17 volte quella del rivale principale; nei primi 50 turni 0-1% di produzioni militari contro il 19-20% consigliato dal maestro.
+- Prova scartata: stesse reti con un minimo di 2 unità militari per città finché il rivale principale è più forte, stesse 240 partite: vittorie -5,0 punti (errore standard 3,7), eliminazioni -2,5 (3,5).
+- Su 491 guerre tracciate sono più spesso mortali quelle con due nemici insieme (25% contro 6% con uno solo) e quelle iniziate con 5 o più tecnologie di ritardo sul rivale principale. Sono associazioni, non cause dimostrate.
+- Nuovi ingressi di tutte le reti: `RlThreat.kt`, voce `threat` di ogni decisione (forza del rivale più forte, del più vicino e dei nemici in guerra, vicini, amici, ritardo tecnologico, truppe per città, città sguarnite). Prima la rete vedeva in dettaglio solo il rivale con più punti. Partono a peso zero. Motore `unciv/Unciv-5.0.10-minaccia.jar`; 290 test verdi.
+- TODO: RL da `piazza` con gli ingressi della minaccia e nuova verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

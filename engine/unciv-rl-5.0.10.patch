@@ -687,6 +687,77 @@ index 0000000000000000000000000000000000000000..8ac8e779a4eb5b9be26a9ec206c181da
 +        return result
 +    }
 +}
+diff --git a/core/src/com/unciv/logic/automation/RlThreat.kt b/core/src/com/unciv/logic/automation/RlThreat.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..074be50c04de17b0cff2e3bc10a444e12bcf4165
+--- /dev/null
++++ b/core/src/com/unciv/logic/automation/RlThreat.kt
+@@ -0,0 +1,65 @@
++package com.unciv.logic.automation
++
++import com.unciv.logic.GameInfo
++import com.unciv.logic.civilization.Civilization
++import com.unciv.logic.civilization.diplomacy.DiplomacyFlags
++import com.unciv.ui.screens.victoryscreen.RankingType
++import kotlin.math.ln
++
++/** RL: quanto siamo in pericolo, guardando tutti i rivali conosciuti e non solo quello con più punti. */
++object RlThreat {
++    /**
++     * Valori descritti, in quest'ordine. Le forze sono logaritmi del rapporto con la nostra (0 = pari o nessun rivale):
++     * rivale più forte, rivale più vicino, somma di chi è in guerra con noi; poi distanza dalla città rivale scoperta più vicina
++     * (0 = nessuna), rivali con una città entro [NEAR] caselle, nemici in guerra, amici o alleati difensivi,
++     * tecnologie del rivale più avanzato meno le nostre, nostre unità militari per città, quota di città senza un'unità militare in centro.
++     */
++    val names = listOf("strongest", "nearest", "enemies_force", "distance", "neighbours", "enemies", "friends", "tech_gap", "army", "unguarded")
++
++    /** Distanza entro cui un rivale è un vicino: oltre, l'AI attacca molto meno volentieri (MotivationToAttackAutomation). */
++    private const val NEAR = 10
++
++    private data class Key(val game: GameInfo, val turn: Int, val civ: String, val enemies: Int, val cities: Int, val units: Int)
++    private var cacheKey: Key? = null
++    private var cached = emptyList<Float>()
++
++    fun describe(civ: Civilization): List<Float> {
++        val game = civ.gameInfo
++        val known = game.civilizations.filter { it.isMajorCiv && it != civ && !it.isDefeated() && civ.knows(it) }
++        val enemies = known.filter { it.isAtWarWith(civ) }
++        // le decisioni sulle unità sono migliaia a turno: si ricalcola solo se cambia qualcosa che conta
++        val key = Key(game, game.turns, civ.civName, enemies.size, civ.cities.size, civ.units.getCivUnits().count())
++        if (key != cacheKey) {
++            cached = compute(civ, known, enemies)
++            cacheKey = key
++        }
++        return cached
++    }
++
++    private fun compute(civ: Civilization, known: List<Civilization>, enemies: List<Civilization>): List<Float> {
++        fun force(other: Civilization) = other.getStatForRanking(RankingType.Force).toFloat()
++        fun ratio(value: Float) = ln((value + 1f) / (force(civ) + 1f))
++        val distances = known.associateWith { rival ->
++            rival.cities.map { it.getCenterTile() }.filter { it.isExplored(civ) }
++                .flatMap { tile -> civ.cities.map { it.getCenterTile().aerialDistanceTo(tile) } }.minOrNull()
++        }.filterValues { it != null }.mapValues { it.value!! }
++        val nearest = distances.minByOrNull { it.value }
++        val friends = known.count { rival ->
++            val relation = civ.getDiplomacyManager(rival)!!
++            relation.hasFlag(DiplomacyFlags.DeclarationOfFriendship) || relation.hasFlag(DiplomacyFlags.DefensivePact)
++        }
++        val cities = civ.cities.size.coerceAtLeast(1).toFloat()
++        return listOf(
++            known.maxOfOrNull { force(it) }?.let { ratio(it) } ?: 0f,
++            nearest?.let { ratio(force(it.key)) } ?: 0f,
++            if (enemies.isEmpty()) 0f else ratio(enemies.map { force(it) }.sum()),
++            (nearest?.value ?: 0).toFloat(),
++            distances.values.count { it <= NEAR }.toFloat(),
++            enemies.size.toFloat(),
++            friends.toFloat(),
++            known.maxOfOrNull { it.tech.techsResearched.size - civ.tech.techsResearched.size }?.toFloat() ?: 0f,
++            civ.units.getCivUnits().count { it.isMilitary() } / cities,
++            civ.cities.count { it.getCenterTile().militaryUnit == null } / cities,
++        )
++    }
++}
 diff --git a/core/src/com/unciv/logic/automation/RlUnits.kt b/core/src/com/unciv/logic/automation/RlUnits.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..6cdee3116ef4648476b4c096607bcd00435050dd
@@ -3240,10 +3311,10 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..32c67d0884ce45b20470a96ce7ab6b83
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..4483c06cbfd9fb7645542ca688757f4e2e0f463f
+index 0000000000000000000000000000000000000000..a70a7f2a894a7184637026348ba23b0f80c63691
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,349 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
@@ -3252,6 +3323,7 @@ index 0000000000000000000000000000000000000000..4483c06cbfd9fb7645542ca688757f4e
 +import com.unciv.logic.automation.RlOption
 +import com.unciv.logic.automation.RlPurchase
 +import com.unciv.logic.automation.RlUnitOption
++import com.unciv.logic.automation.RlThreat
 +import com.unciv.logic.automation.RlVictory
 +import com.unciv.logic.city.City
 +import com.unciv.logic.civilization.Civilization
@@ -3441,11 +3513,12 @@ index 0000000000000000000000000000000000000000..4483c06cbfd9fb7645542ca688757f4e
 +            game.tileMap.values.size, civ.getKnownCivs().count { it.isCityState })
 +        // i turni rimasti sono riportati alla velocità Quick come "turn"
 +        val victory = RlVictory.describe(civ).mapIndexed { i, value -> kotlin.math.round((if (i == 1) value * pace else value) * 1000) / 1000 }
++        val threat = RlThreat.describe(civ).map { kotlin.math.round(it * 100) / 100 }
 +        val income = civ.stats.statsForNextTurn
 +        val perTurn = listOf(income.science, income.culture, income.gold, income.production, income.food, income.faith)
 +        val culture = listOf(civ.policies.storedCulture, civ.policies.getCultureNeededForNextPolicy(), civ.policies.freePolicies)
 +        return "{\"type\":${quote(type)},\"turn\":${rounded(game.turns * pace)},\"era\":${civ.getEraNumber()},\"cities\":${civ.cities.size}," +
-+            "\"war\":${met.any { it.isAtWarWith(civ) }},\"known\":$known,\"nation\":${quote(civ.civName)},\"world\":$world,\"victory\":$victory," +
++            "\"war\":${met.any { it.isAtWarWith(civ) }},\"known\":$known,\"nation\":${quote(civ.civName)},\"world\":$world,\"victory\":$victory,\"threat\":$threat," +
 +            "\"me\":${ranking(civ)},\"opp\":${if (known) ranking(opponent) else "null"}," +
 +            "\"income\":${perTurn.map { it.toInt() }},\"culture\":$culture," +
 +            (if (history) "\"techs\":${civ.tech.techsResearched.map { quote(it) }},\"policies\":${civ.policies.getAdoptedPolicies().map { quote(it) }}," else "") +
@@ -3587,7 +3660,7 @@ index 0000000000000000000000000000000000000000..4483c06cbfd9fb7645542ca688757f4e
 +            return "{\"similar\":{${similar.joinToString(",") { "${quote(it.first)}:${quote(it.second)}" }}},\"techs\":$techs,\"policies\":$policies,\"buildings\":${names(ruleset.buildings.values)}," +
 +                "\"units\":${names(ruleset.units.values)},\"perpetual\":${names(PerpetualConstruction.perpetualConstructionsMap.values)}," +
 +                "\"improvements\":${names(ruleset.tileImprovements.values)},\"promotions\":${names(ruleset.unitPromotions.values)},\"beliefs\":${names(ruleset.beliefs.values)}," +
-+                "\"victories\":${RlVictory.names.map { quote(it) }}}"
++                "\"victories\":${RlVictory.names.map { quote(it) }},\"threats\":${RlThreat.names.map { quote(it) }}}"
 +        }
 +    }
 +}
