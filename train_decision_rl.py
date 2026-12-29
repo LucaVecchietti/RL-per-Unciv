@@ -19,6 +19,7 @@ import yaml
 from torch.nn import functional as F
 
 from src.agents.decision_policy import ENCODERS, DecisionAgent, DecisionPolicy, collate
+from src.agents.sight import Look, View, detach_views
 from src.envs.decision_game import DecisionGame
 from src.utils.game_pool import run_games
 from src.utils.live_view import make_live_view
@@ -66,8 +67,8 @@ def predict(policy: DecisionPolicy, inputs: tuple[torch.Tensor, ...], size: int 
 
 def compact(decision: dict, policy: DecisionPolicy) -> dict:
     """Solo ciò che serve all'aggiornamento: le decisioni complete di 64 partite occuperebbero oltre 1 GB."""
-    state, ids, features = policy.encoder.encode(decision)
-    return {"action": decision["action"], "encoded": (state.astype(np.float16), ids, features.astype(np.float16))}
+    state, ids, features, *look = policy.encode(decision)
+    return {"action": decision["action"], "encoded": (state.astype(np.float16), ids, features.astype(np.float16), *look)}
 
 
 def pack(data: Any) -> bytes:
@@ -78,6 +79,12 @@ def pack(data: Any) -> bytes:
 def unpack(data: bytes) -> Any:
     """Inverso di `pack`."""
     return pickle.loads(zlib.decompress(data))
+
+
+def restore(row: tuple, views: list[View]) -> tuple:
+    """Decisione codificata con la sua vista al posto del numero lasciato da `detach_views`."""
+    *encoded, look = row
+    return (*encoded, look._replace(view=views[look.view])) if isinstance(look, Look) and isinstance(look.view, int) else row
 
 
 @torch.no_grad()
@@ -104,21 +111,23 @@ def win_chances(policy: DecisionPolicy, rows: list, size: int = BLOCK) -> np.nda
 
 
 @torch.no_grad()
-def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: Iterable[tuple[list[dict], dict]],
+def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: Iterable[tuple],
                 lam: float, size: int = BLOCK) -> dict:
     """
     Prepara l'aggiornamento dalle partite giocate (decisioni complete, ridotte da `compact` o estratte da `sample_game`).
 
+    Ogni partita è (decisioni, esito) oppure (decisioni, esito, viste a cui si riferiscono le decisioni).
     Le decisioni restano una per una in "rows", compresse da `pack`: un tensore unico avrebbe per tutte la larghezza
     dell'elenco più lungo. `games` può essere un generatore, così le partite si decomprimono una alla volta.
     """
     encoded, actions, gains, targets, widest = [], [], [], [], 0
-    for decisions, result in games:
+    views: list[View] = []
+    for decisions, result, *seen in games:
         if not decisions:
             continue
-        rows = [d["encoded"] if "encoded" in d else policy.encoder.encode(d) for d in decisions]
-        encoded += [pack(row) for row in rows]
-        widest = max(widest, max(len(ids) for _, ids, _ in rows))
+        rows = [restore(d["encoded"], *seen) if seen else d["encoded"] if "encoded" in d else policy.encode(d) for d in decisions]
+        encoded += [pack(row["encoded"]) for row in detach_views([{"encoded": row} for row in rows], views)]
+        widest = max(widest, max(len(row[1]) for row in rows))
         actions += [d["action"] for d in decisions]
         if "gain" in decisions[0]:
             gains.append(np.array([d["gain"] for d in decisions]))
@@ -132,13 +141,13 @@ def build_batch(policy: DecisionPolicy, reference: DecisionPolicy, games: Iterab
     old = torch.zeros(len(encoded))
     known = torch.zeros(len(encoded), widest)
     for i in range(0, len(encoded), size):
-        inputs = collate([unpack(row) for row in encoded[i:i + size]])
+        inputs = collate([restore(unpack(row), views) for row in encoded[i:i + size]])
         width = inputs[1].shape[1]
         logs = F.log_softmax(policy(*inputs)[0], dim=1)
         old[i:i + size] = logs.gather(1, action[i:i + size, None])[:, 0]
         known[i:i + size, :width] = F.log_softmax(reference(*inputs)[0], dim=1)
     gain = torch.tensor(np.concatenate(gains), dtype=torch.float32)
-    return {"rows": encoded, "action": action, "old": old, "reference": known,
+    return {"rows": encoded, "views": views, "action": action, "old": old, "reference": known,
             "gain": (gain - gain.mean()) / (gain.std() + 1e-8),
             "target": torch.tensor(np.concatenate(targets), dtype=torch.float32)}
 
@@ -156,10 +165,14 @@ def update(policy: DecisionPolicy, optimizer: torch.optim.Optimizer, batch: dict
         for index in torch.randperm(len(batch["action"])).split(hyper["batch_size"]):
             optimizer.zero_grad()
             kl = 0.0
+            rows = {i: restore(unpack(batch["rows"][i]), batch["views"]) for i in index.tolist()}
+            if batch["views"]:  # mappe di misura simile insieme: il passo è lo stesso, con meno spazio vuoto da calcolare
+                index = torch.tensor(sorted(rows, key=lambda i: rows[i][3].view.height * rows[i][3].view.width))
             for group in index.split(size):
-                part = {k: v[group] for k, v in batch.items() if k != "rows"}
-                states, ids, features, mask = collate([unpack(batch["rows"][i]) for i in group.tolist()])
-                logits, value = policy(states, ids, features, mask)
+                part = {k: v[group] for k, v in batch.items() if k not in ("rows", "views")}
+                inputs = collate([rows[i] for i in group.tolist()])
+                mask = inputs[3]
+                logits, value = policy(*inputs)
                 logs = F.log_softmax(logits, dim=1)
                 ratio = (logs.gather(1, part["action"][:, None])[:, 0] - part["old"]).exp()
                 clipped = ratio.clamp(1 - hyper["clip"], 1 + hyper["clip"])
@@ -204,14 +217,17 @@ if __name__ == "__main__":
         vocabulary = game.vocabulary((cfg.get("mod") or {}).get("name") if args.varied else None)
     finally:
         game.close()
-    policies = {d: p.extended(vocabulary) for d, p in policies.items()}
+    policies = {d: p.extended(vocabulary, hyper["sight_channels"]) for d, p in policies.items()}
     references = {d: p.extended(vocabulary) for d, p in references.items()}
     owner = {kind: p for p in policies.values() for kind in p.encoder.types}
     trained = list(owner)
     others = DecisionAgent.load(p for p in args.agent.split(",") if p)
     if set(others.types) & set(trained):
         raise SystemExit("--agent contiene una rete dell'ambito da addestrare")
-    optimizers = {d: torch.optim.Adam(p.parameters(), lr=hyper["learning_rate"]) for d, p in policies.items()}
+    views = ["view"] if any(p.sight is not None for p in policies.values()) else []
+    optimizers = {d: torch.optim.Adam([{"params": [w for name, w in p.named_parameters() if not name.startswith("sight.")]},
+                                       {"params": [w for name, w in p.named_parameters() if name.startswith("sight.")], "lr": hyper["sight_learning_rate"]}],
+                                      lr=hyper["learning_rate"]) for d, p in policies.items()}
     log = Path(cfg["data_dir"]) / f"rl_log_{'+'.join(domains)}.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     pending = PendingGames(Path(cfg["data_dir"]) / f"rl_ciclo_{'+'.join(domains)}")
@@ -229,14 +245,16 @@ if __name__ == "__main__":
     def task(game, seed: int) -> dict:
         scenario = make_scenario(varied_settings(cfg), seed) if args.varied else None
         decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"],
-                                      [*trained, *others.types], choose,
+                                      list(dict.fromkeys([*trained, *others.types, *views])), choose,
                                       make_live_view(config, game.slot, "rl"), cfg["live"]["turns"],
                                       scenario, keep)
         limit = (scenario and scenario.max_turns) or cfg["max_turns"]
         result = {**result, "outcome": outcome(result, limit, hyper["defeat"])}
-        return {"game": ({domain: pack(sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["outcome"],
-                                                   hyper["lambda"], hyper["max_decisions"], np.random.default_rng(seed)))
-                          for domain, policy in policies.items()}, result)}
+        seen: list[View] = []
+        packed = {domain: pack(detach_views(sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["outcome"],
+                                                        hyper["lambda"], hyper["max_decisions"], np.random.default_rng(seed)), seen))
+                  for domain, policy in policies.items()}
+        return {"game": (packed, result, seen)}
 
     while time.time() < deadline:
         iteration += 1
@@ -255,19 +273,19 @@ if __name__ == "__main__":
         torch.set_num_threads(cfg["workers"])
         report = {}
         for domain, policy in policies.items():
-            batch = build_batch(policy, references[domain], ((unpack(decisions[domain]), result) for decisions, result in games),
+            batch = build_batch(policy, references[domain], ((unpack(decisions[domain]), result, seen) for decisions, result, seen in games),
                                 hyper["lambda"])
             kl = update(policy, optimizers[domain], batch, hyper)["kl_maestro"]
             report["kl_maestro" if len(domains) == 1 else f"kl_{domain}"] = kl
             policy.save(folder / f"rl_{domain}_latest.pt")
             del batch  # prima di preparare quello dell'ambito dopo
         pending.clear()
-        wins = sum(result["won"] for _, result in games)
+        wins = sum(result["won"] for _, result, _ in games)
         played, won = played + len(games), won + wins
         finished = len(games)
         row = {"iteration": iteration, "games": played, "win_rate": wins / finished,
-               "win_rate_total": won / played, "outcome": sum(result["outcome"] for _, result in games) / finished,
-               "eliminated": sum(result["me"][0] <= 0 for _, result in games) / finished, **report}
+               "win_rate_total": won / played, "outcome": sum(result["outcome"] for _, result, _ in games) / finished,
+               "eliminated": sum(result["me"][0] <= 0 for _, result, _ in games) / finished, **report}
         del games  # altrimenti restano in RAM mentre si giocano le partite del ciclo dopo
         print({k: round(v, 3) for k, v in row.items()}, flush=True)
         with open(log, "a", encoding="utf-8") as f:

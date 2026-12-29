@@ -78,23 +78,24 @@ index 0000000000000000000000000000000000000000..dafd53d613490994f884b0397ed31b7a
 +}
 diff --git a/core/src/com/unciv/logic/automation/RlCities.kt b/core/src/com/unciv/logic/automation/RlCities.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..025ca99570fd87ed442109d301d856f96f10836b
+index 0000000000000000000000000000000000000000..79b43ea050290a8b3162a1e76483edabfd1cb6ac
 --- /dev/null
 +++ b/core/src/com/unciv/logic/automation/RlCities.kt
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,124 @@
 +package com.unciv.logic.automation
 +
 +import com.unciv.logic.automation.unit.CivilianUnitAutomation
 +import com.unciv.logic.city.City
 +import com.unciv.logic.city.CityFocus
 +import com.unciv.logic.civilization.Civilization
++import com.unciv.logic.map.tile.Tile
 +import com.unciv.models.ruleset.unique.GameContext
 +import com.unciv.models.ruleset.unique.UniqueType
 +import com.unciv.models.ruleset.unit.BaseUnit
 +import com.unciv.models.stats.Stat
 +
-+/** RL: opzione di una decisione generica. [city]: città a cui si riferisce, se diversa da quella della decisione; [numbers]: descrizione. */
-+class RlOption(val name: String, val city: City? = null, val numbers: List<Number> = emptyList())
++/** RL: opzione di una decisione generica. [city]: città a cui si riferisce, se diversa da quella della decisione; [numbers]: descrizione; [tile]: casella, se non è la città. */
++class RlOption(val name: String, val city: City? = null, val numbers: List<Number> = emptyList(), val tile: Tile? = null)
 +
 +/** RL: decisioni sulle città diverse da costruzioni e acquisti. Ogni funzione applica la scelta dell'agente. */
 +object RlCities {
@@ -687,6 +688,138 @@ index 0000000000000000000000000000000000000000..8ac8e779a4eb5b9be26a9ec206c181da
 +        return result
 +    }
 +}
+diff --git a/core/src/com/unciv/logic/automation/RlSight.kt b/core/src/com/unciv/logic/automation/RlSight.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..52a02f60cdee52af793e2dc895456fe8ba5463c6
+--- /dev/null
++++ b/core/src/com/unciv/logic/automation/RlSight.kt
+@@ -0,0 +1,126 @@
++package com.unciv.logic.automation
++
++import com.unciv.logic.civilization.Civilization
++import com.unciv.logic.civilization.diplomacy.DiplomacyFlags
++import com.unciv.logic.civilization.diplomacy.DiplomaticModifiers
++import com.unciv.logic.map.TileMap
++import com.unciv.logic.map.mapunit.MapUnit
++import com.unciv.logic.map.tile.RoadStatus
++import com.unciv.logic.map.tile.Tile
++import com.unciv.models.ruleset.tile.ResourceType
++import com.unciv.models.stats.Stat
++import com.unciv.ui.screens.victoryscreen.RankingType
++import java.io.ByteArrayOutputStream
++import java.util.Base64
++import java.util.zip.Deflater
++import java.util.zip.DeflaterOutputStream
++
++/**
++ * RL: ciò che un giocatore vede guardando lo schermo: la mappa esplorata, casella per casella, e ogni rivale conosciuto.
++ *
++ * Niente di nascosto: una casella mai vista vale tutta zero, le unità contano solo se visibili adesso, e un miglioramento
++ * fuori vista è quello ricordato dall'ultima volta.
++ */
++object RlSight {
++    /**
++     * Livelli della mappa (nome, valore che nella rete vale 1). Se ne possono solo aggiungere in coda: le reti salvate li conoscono per posizione.
++     * "war", "peace", "minor", "barbarian": in guerra con noi, altra civiltà non in guerra, città-stato non in guerra, barbari.
++     */
++    val layers = listOf("explored" to 1, "visible" to 1, "water" to 1, "impassable" to 1, "hill" to 1, "wood" to 1, "move_cost" to 3, "river" to 1,
++        "food" to 5, "production" to 5, "gold" to 5, "bonus" to 1, "strategic" to 1, "luxury" to 1, "wonder" to 1, "improved" to 1, "pillaged" to 1, "road" to 2,
++        "own_land" to 1, "war_land" to 1, "peace_land" to 1, "minor_land" to 1,
++        "own_city" to 1, "war_city" to 1, "peace_city" to 1, "minor_city" to 1, "population" to 20, "city_strength" to 50, "city_health" to 100, "capital" to 1,
++        "own_army" to 50, "war_army" to 50, "peace_army" to 50, "minor_army" to 50, "barbarian_army" to 50, "army_ranged" to 1, "army_health" to 100,
++        "own_civilian" to 1, "other_civilian" to 1)
++
++    /** Numeri di ogni rivale: prima le classifiche (ordine di RankingType), poi questi. Anche qui solo aggiunte in coda. */
++    val cards = RankingType.entries.filter { it.isVanilla }.map { it.name.lowercase() } + listOf("cities", "distance", "east", "north", "war", "friendship", "pact",
++        "denounced_us", "opinion", "open_borders", "peace_treaty", "embassy", "other_wars", "troops_near", "strength_near", "era_gap", "human")
++
++    /** Distanza dalle nostre città entro cui le truppe di un rivale contano come vicine. */
++    private const val NEAR = 6
++
++    /** Rettangolo che contiene la mappa: la casella (x, y) sta nella cella (y - minY) * width + (x - minX). */
++    class Grid(map: TileMap) {
++        private val minX = map.values.minOf { it.position.x.toInt() }
++        private val minY = map.values.minOf { it.position.y.toInt() }
++        val width = map.values.maxOf { it.position.x.toInt() } - minX + 1
++        val height = map.values.maxOf { it.position.y.toInt() } - minY + 1
++        fun cell(tile: Tile) = (tile.position.y.toInt() - minY) * width + tile.position.x.toInt() - minX
++    }
++
++    /** Livelli uno dopo l'altro, un byte per cella, compressi e in base64. */
++    fun map(civ: Civilization, grid: Grid): String {
++        val cells = grid.width * grid.height
++        val bytes = ByteArray(layers.size * cells)
++        for (tile in civ.gameInfo.tileMap.values) {
++            if (!tile.isExplored(civ)) continue
++            val cell = grid.cell(tile)
++            describe(civ, tile).forEachIndexed { layer, value -> bytes[layer * cells + cell] = value.toInt().coerceIn(0, 255).toByte() }
++        }
++        val packed = ByteArrayOutputStream()
++        val deflater = Deflater(3)
++        DeflaterOutputStream(packed, deflater).use { it.write(bytes) }
++        deflater.end()
++        return Base64.getEncoder().encodeToString(packed.toByteArray())
++    }
++
++    private fun flag(value: Boolean) = if (value) 1 else 0
++
++    private fun describe(civ: Civilization, tile: Tile): List<Number> {
++        val visible = tile.isVisible(civ)
++        val stats = tile.stats.getTileStats(civ)
++        val resource = if (tile.resource == null) null else tile.tileResource.takeIf { civ.canSeeResource(it) }
++        val improvement = if (visible) tile.improvement else civ.getLastSeenImprovement(tile.position)
++        val owner = tile.getOwner()
++        val city = if (tile.isCityCenter()) tile.getCity() else null
++        val army = tile.militaryUnit?.takeIf { it.isVisibleTo(civ) }
++        val civilian = tile.civilianUnit?.takeIf { it.isVisibleTo(civ) }
++        fun war(other: Civilization?) = other != null && other != civ && !other.isBarbarian && other.isAtWarWith(civ)
++        fun peace(other: Civilization?) = other != null && other != civ && other.isMajorCiv && !other.isAtWarWith(civ)
++        fun minor(other: Civilization?) = other != null && other.isCityState && !other.isAtWarWith(civ)
++        val strength = army?.let { strength(it) } ?: 0
++        fun army(present: Boolean) = if (present) strength else 0
++        return listOf(1, flag(visible), flag(tile.isWater), flag(tile.isImpassible()), flag(tile.isHill()),
++            flag(tile.terrainFeatures.any { it == "Forest" || it == "Jungle" }), tile.lastTerrain.movementCost, flag(tile.isAdjacentToRiver()),
++            stats[Stat.Food], stats[Stat.Production], stats[Stat.Gold],
++            flag(resource?.resourceType == ResourceType.Bonus), flag(resource?.resourceType == ResourceType.Strategic), flag(resource?.resourceType == ResourceType.Luxury),
++            flag(tile.naturalWonder != null), flag(improvement != null), flag(visible && tile.isPillaged()),
++            when (tile.roadStatus) { RoadStatus.None -> 0; RoadStatus.Road -> 1; RoadStatus.Railroad -> 2 },
++            flag(owner == civ), flag(war(owner)), flag(peace(owner)), flag(minor(owner)),
++            flag(city?.civ == civ), flag(city != null && war(owner)), flag(city != null && peace(owner)), flag(city != null && minor(owner)),
++            city?.population?.population ?: 0, city?.getStrength() ?: 0, if (visible || owner == civ) city?.health ?: 0 else 0, flag(city?.isCapital() == true),
++            army(army?.civ == civ), army(war(army?.civ)), army(peace(army?.civ)), army(minor(army?.civ)), army(army?.civ?.isBarbarian == true),
++            flag(army?.baseUnit?.isRanged() == true), army?.health ?: 0,
++            flag(civilian?.civ == civ), flag(civilian != null && civilian.civ != civ))
++    }
++
++    /** Almeno 1, così un'unità si vede sempre. */
++    private fun strength(unit: MapUnit) = maxOf(unit.baseUnit.strength, unit.baseUnit.rangedStrength, 1)
++
++    /** Una riga di [cards] per ogni rivale vivo che conosciamo. */
++    fun rivals(civ: Civilization): List<List<Float>> {
++        val game = civ.gameInfo
++        val ours = civ.cities.map { it.getCenterTile() }
++        val home = (civ.getCapital() ?: civ.cities.firstOrNull())?.getCenterTile()
++        val around = ours.flatMap { it.getTilesInDistance(NEAR) }.toSet()
++        val troops = around.mapNotNull { it.militaryUnit }.filter { it.isVisibleTo(civ) }.groupBy { it.civ }
++        val known = game.civilizations.filter { it.isMajorCiv && it != civ && !it.isDefeated() && civ.knows(it) }
++        return known.map { rival ->
++            val relation = civ.getDiplomacyManager(rival)!!
++            val theirs = rival.getDiplomacyManager(civ)!!
++            val cities = rival.cities.map { it.getCenterTile() }.filter { it.isExplored(civ) }
++            val nearest = cities.minByOrNull { city -> ours.minOfOrNull { it.aerialDistanceTo(city) } ?: 0 }
++            val near = troops[rival].orEmpty()
++            RankingType.entries.filter { it.isVanilla }.map { rival.getStatForRanking(it).toFloat() } + listOf<Number>(
++                cities.size, if (nearest == null || ours.isEmpty()) 0 else ours.minOf { it.aerialDistanceTo(nearest) },
++                if (nearest == null || home == null) 0 else nearest.position.x.toInt() - home.position.x.toInt(),
++                if (nearest == null || home == null) 0 else nearest.position.y.toInt() - home.position.y.toInt(),
++                flag(rival.isAtWarWith(civ)), flag(relation.hasFlag(DiplomacyFlags.DeclarationOfFriendship)), flag(relation.hasFlag(DiplomacyFlags.DefensivePact)),
++                flag(theirs.hasFlag(DiplomacyFlags.Denunciation)), if (rival.isHuman()) 0 else theirs.opinionOfOtherCiv(),
++                flag(relation.hasOpenBorders), relation.turnsToPeaceTreaty(), flag(relation.hasModifier(DiplomaticModifiers.SharedEmbassies)),
++                known.count { it != rival && it.isAtWarWith(rival) }, near.size, near.sumOf { strength(it) },
++                rival.getEraNumber() - civ.getEraNumber(), flag(rival.isHuman())).map { it.toFloat() }
++        }
++    }
++}
 diff --git a/core/src/com/unciv/logic/automation/RlThreat.kt b/core/src/com/unciv/logic/automation/RlThreat.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..074be50c04de17b0cff2e3bc10a444e12bcf4165
@@ -760,7 +893,7 @@ index 0000000000000000000000000000000000000000..074be50c04de17b0cff2e3bc10a444e1
 +}
 diff --git a/core/src/com/unciv/logic/automation/RlUnits.kt b/core/src/com/unciv/logic/automation/RlUnits.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..6cdee3116ef4648476b4c096607bcd00435050dd
+index 0000000000000000000000000000000000000000..978e9c8d3b4689beb3f2e8aa5e845d2017a39cad
 --- /dev/null
 +++ b/core/src/com/unciv/logic/automation/RlUnits.kt
 @@ -0,0 +1,326 @@
@@ -1056,7 +1189,7 @@ index 0000000000000000000000000000000000000000..6cdee3116ef4648476b4c096607bcd00
 +    // region decisioni collegate
 +    fun promote(unit: MapUnit, decider: RlDecider, teacher: String): String {
 +        val names = unit.promotions.getAvailablePromotions().map { it.name }.toList()
-+        val options = names.map { RlOption(it, null, listOf(unit.health, unit.baseUnit.strength, unit.baseUnit.rangedStrength, unit.promotions.numberOfPromotions)) }
++        val options = names.map { RlOption(it, null, listOf(unit.health, unit.baseUnit.strength, unit.baseUnit.rangedStrength, unit.promotions.numberOfPromotions), unit.getTile()) }
 +        return names[decider.chooseOption("promote", unit.civ, null, options, names.indexOf(teacher).coerceAtLeast(0))]
 +    }
 +
@@ -1067,7 +1200,7 @@ index 0000000000000000000000000000000000000000..6cdee3116ef4648476b4c096607bcd00
 +            if (actions.isEmpty()) continue
 +            val options = listOf(RlOption("Nothing")) + actions.map {
 +                RlOption(it.unitToUpgradeTo.name, null, listOf(it.upgrade.goldCostOfUpgrade, civ.gold, unit.baseUnit.strength, it.unitToUpgradeTo.strength,
-+                    unit.baseUnit.rangedStrength, it.unitToUpgradeTo.rangedStrength, unit.health, unit.promotions.numberOfPromotions))
++                    unit.baseUnit.rangedStrength, it.unitToUpgradeTo.rangedStrength, unit.health, unit.promotions.numberOfPromotions), unit.getTile())
 +            }
 +            val index = decider.chooseOption("upgrade", civ, null, options, actions.indexOfFirst { it.unitToUpgradeTo.name == teacher(unit) } + 1)
 +            if (index > 0) actions[index - 1].action!!.invoke()
@@ -1082,7 +1215,7 @@ index 0000000000000000000000000000000000000000..6cdee3116ef4648476b4c096607bcd00
 +        val damage = targets.map { BattleDamage.calculateDamageToDefender(attacker, it) }
 +        val options = listOf(RlOption("Nothing")) + targets.mapIndexed { i, target ->
 +            RlOption("Attack", null, listOf(damage[i], target.getHealth(), if (target is MapUnitCombatant && target.unit.isCivilian()) 1 else 0,
-+                if (damage[i] >= target.getHealth()) 1 else 0, target.getTile().aerialDistanceTo(city.getCenterTile()), if (target.isRanged()) 1 else 0))
++                if (damage[i] >= target.getHealth()) 1 else 0, target.getTile().aerialDistanceTo(city.getCenterTile()), if (target.isRanged()) 1 else 0), target.getTile())
 +        }
 +        val military = targets.indices.filter { (targets[it] as? MapUnitCombatant)?.unit?.isCivilian() != true }
 +        val index = decider.chooseOption("bombard", city.civ, city, options, (military.maxByOrNull { damage[it] } ?: -1) + 1)
@@ -3311,10 +3444,10 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..32c67d0884ce45b20470a96ce7ab6b83
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..a70a7f2a894a7184637026348ba23b0f80c63691
+index 0000000000000000000000000000000000000000..ecb5d34e20f2bfb411276d11060ed6e53cc9fee3
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,377 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
@@ -3323,12 +3456,14 @@ index 0000000000000000000000000000000000000000..a70a7f2a894a7184637026348ba23b0f
 +import com.unciv.logic.automation.RlOption
 +import com.unciv.logic.automation.RlPurchase
 +import com.unciv.logic.automation.RlUnitOption
++import com.unciv.logic.automation.RlSight
 +import com.unciv.logic.automation.RlThreat
 +import com.unciv.logic.automation.RlVictory
 +import com.unciv.logic.city.City
 +import com.unciv.logic.civilization.Civilization
 +import com.unciv.logic.civilization.PlayerType
 +import com.unciv.logic.map.mapunit.MapUnit
++import com.unciv.logic.map.tile.Tile
 +import com.unciv.logic.civilization.managers.TurnManager
 +import com.unciv.models.ruleset.Building
 +import com.unciv.models.ruleset.IConstruction
@@ -3352,6 +3487,8 @@ index 0000000000000000000000000000000000000000..a70a7f2a894a7184637026348ba23b0f
 + * Righe emesse: `D {json}` decisione registrata (scelta del maestro applicata), `Q {json}` domanda all'agente
 + * (attende `act <indice>`), `E {json}` fine partita.
 + * `M {json}` istantanea della partita ogni [liveEvery] turni e alla fine (0 = mai); attende `go`, così chi guarda detta il ritmo.
++ * Con "view" tra i tipi, prima della prima domanda di ogni turno (e quando cambia una guerra) `W {json}`: la mappa e i rivali che il giocatore vede
++ * ([RlSight]); le decisioni riportano le celle a cui si riferiscono: "at" la propria, "cells" quelle delle opzioni (-1 = nessuna).
 + * [agentTypes] vuoto = solo registrazione; altrimenti i tipi non elencati restano al motore e non vengono emessi.
 + */
 +internal class RlSession(private val game: GameInfo, private val agentTypes: Set<String>, private val reader: BufferedReader,
@@ -3367,7 +3504,7 @@ index 0000000000000000000000000000000000000000..a70a7f2a894a7184637026348ba23b0f
 +    override fun chooseConstruction(city: City, options: List<IConstruction>, teacher: IConstruction, effects: Map<String, Stats>): IConstruction =
 +        ask("build", options, teacher) { teacherIndex ->
 +            describe("build", city.civ, options.map { describeConstruction(city, it, effects[it.name]) }, teacherIndex,
-+                ",\"city\":" + describeCity(city))
++                ",\"city\":" + describeCity(city) + cells(city.getCenterTile()))
 +        }
 +
 +    /** Solo se affidati: gli acquisti dell'agente seguono un flusso diverso da quello del motore. */
@@ -3382,7 +3519,8 @@ index 0000000000000000000000000000000000000000..a70a7f2a894a7184637026348ba23b0f
 +                units.count { it.cache.hasUniqueToBuildImprovements }, units.count { it.hasUnique(UniqueType.FoundCity) },
 +                civInfo.stats.getUnitSupplyDeficit())
 +            describe(type, civInfo, options.map { describePurchase(it, cities) }, teacher,
-+                ",\"reserves\":$reserves,\"religion\":${describeReligion(civInfo)},\"places\":${cities.map { describePlace(it) }}")
++                ",\"reserves\":$reserves,\"religion\":${describeReligion(civInfo)},\"places\":${cities.map { describePlace(it) }}" +
++                    cells(null, options.map { it.tile ?: it.city?.getCenterTile() }))
 +        }
 +    }
 +
@@ -3394,7 +3532,8 @@ index 0000000000000000000000000000000000000000..a70a7f2a894a7184637026348ba23b0f
 +                "[${quote(option.name)}," + (listOf(cities.indexOf(option.city)) + option.numbers.map { rounded(it.toFloat()) }).joinToString(",") + "]"
 +            }
 +            describe(type, civInfo, described, teacher,
-+                ",\"place\":${city?.let { describePlace(it) } ?: "null"},\"places\":${cities.map { describePlace(it) }}")
++                ",\"place\":${city?.let { describePlace(it) } ?: "null"},\"places\":${cities.map { describePlace(it) }}" +
++                    cells(city?.getCenterTile(), options.map { it.tile ?: it.city?.getCenterTile() }))
 +        }
 +
 +    /** Con "+unit" tra i tipi le azioni dell'automazione vengono solo registrate (riga D), con "unit" le decide l'agente. */
@@ -3402,7 +3541,7 @@ index 0000000000000000000000000000000000000000..a70a7f2a894a7184637026348ba23b0f
 +        fun numbers(values: List<Number>) = values.joinToString(",") { rounded(it.toFloat()).let { v -> if (v == v.toInt().toFloat()) v.toInt().toString() else v.toString() } }
 +        val text = { index: Int ->
 +            describe("unit", unit.civ, options.map { "[${quote(it.name)},${numbers(it.numbers)}]" }, index,
-+                ",\"unit\":${quote(unit.baseUnit.name)},\"unit_numbers\":[${numbers(description)}]", history = false)
++                ",\"unit\":${quote(unit.baseUnit.name)},\"unit_numbers\":[${numbers(description)}]" + cells(unit.getTile(), options.map { it.tile }), history = false)
 +        }
 +        if (!handles("+unit")) return askIndex("unit", teacher, text)
 +        println("D " + text(teacher))
@@ -3418,9 +3557,30 @@ index 0000000000000000000000000000000000000000..a70a7f2a894a7184637026348ba23b0f
 +        return options[askIndex(type, teacherIndex, description)]
 +    }
 +
++    private val grid by lazy { RlSight.Grid(game.tileMap) }
++    private var seen: Any? = null
++
++    /** Mostra all'agente mappa e rivali, se li vuole e se è cambiato il turno o una guerra dall'ultima volta. */
++    private fun look() {
++        if (!handles("view")) return
++        val civ = game.civilizations.first { it.rlDecider === this }
++        val key = Pair(game.turns, game.civilizations.filter { it != civ && civ.knows(it) && it.isAtWarWith(civ) }.map { it.civName })
++        if (key == seen) return
++        seen = key
++        println("W {\"width\":${grid.width},\"height\":${grid.height},\"map\":${quote(RlSight.map(civ, grid))}," +
++            "\"rivals\":${RlSight.rivals(civ).map { card -> card.map { rounded(it) } }}}")
++    }
++
++    private fun cells(at: Tile?, options: List<Tile?> = emptyList()): String {
++        if (!handles("view")) return ""
++        fun cell(tile: Tile?) = if (tile == null) -1 else grid.cell(tile)
++        return ",\"at\":${cell(at)}" + if (options.isEmpty()) "" else ",\"cells\":${options.map { cell(it) }}"
++    }
++
 +    private fun askIndex(type: String, teacherIndex: Int, description: (Int) -> String): Int {
 +        val recording = agentTypes.isEmpty()
 +        if (!recording && type !in agentTypes) return teacherIndex
++        look()
 +        println((if (recording) "D " else "Q ") + description(teacherIndex))
 +        if (recording) return teacherIndex
 +        System.out.flush()
@@ -3660,7 +3820,8 @@ index 0000000000000000000000000000000000000000..a70a7f2a894a7184637026348ba23b0f
 +            return "{\"similar\":{${similar.joinToString(",") { "${quote(it.first)}:${quote(it.second)}" }}},\"techs\":$techs,\"policies\":$policies,\"buildings\":${names(ruleset.buildings.values)}," +
 +                "\"units\":${names(ruleset.units.values)},\"perpetual\":${names(PerpetualConstruction.perpetualConstructionsMap.values)}," +
 +                "\"improvements\":${names(ruleset.tileImprovements.values)},\"promotions\":${names(ruleset.unitPromotions.values)},\"beliefs\":${names(ruleset.beliefs.values)}," +
-+                "\"victories\":${RlVictory.names.map { quote(it) }},\"threats\":${RlThreat.names.map { quote(it) }}}"
++                "\"victories\":${RlVictory.names.map { quote(it) }},\"threats\":${RlThreat.names.map { quote(it) }}," +
++                "\"layers\":${RlSight.layers.map { "[${quote(it.first)},${it.second}]" }},\"cards\":${RlSight.cards.map { quote(it) }}}"
 +        }
 +    }
 +}

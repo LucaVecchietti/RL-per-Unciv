@@ -211,7 +211,10 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Prova scartata: stesse reti con un minimo di 2 unità militari per città finché il rivale principale è più forte, stesse 240 partite: vittorie -5,0 punti (errore standard 3,7), eliminazioni -2,5 (3,5).
 - Su 491 guerre tracciate sono più spesso mortali quelle con due nemici insieme (25% contro 6% con uno solo) e quelle iniziate con 5 o più tecnologie di ritardo sul rivale principale. Sono associazioni, non cause dimostrate.
 - Nuovi ingressi di tutte le reti: `RlThreat.kt`, voce `threat` di ogni decisione (forza del rivale più forte, del più vicino e dei nemici in guerra, vicini, amici, ritardo tecnologico, truppe per città, città sguarnite). Prima la rete vedeva in dettaglio solo il rivale con più punti. Partono a peso zero. Motore `unciv/Unciv-5.0.10-minaccia.jar`; 290 test verdi.
-- TODO: RL da `piazza` con gli ingressi della minaccia e nuova verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`).
+- Vista del giocatore (`md_file_x_claude_code/32_vista_del_giocatore.md`): il motore manda la mappa esplorata (39 livelli) e una scheda per ogni rivale (`RlSight.kt`, riga `W`), le reti la guardano con `src/agents/sight.py`. Motore `unciv/Unciv-5.0.10-vista.jar`.
+- Controlli su partite vere (Tiny e Large): i vicini nella griglia sono i sei del gioco, nessuna truppa o casella nascosta, città sempre corrispondenti, scelte iniziali identiche alla rete senza vista. Partita Tiny 74 s contro 46 s senza vista (partite diverse, a PC occupato). Un mini ciclo da 6 partite: 78 s di aggiornamento a PC occupato.
+- Il test sulle mappe di misura diversa ha trovato un errore (lo spazio aggiunto alla mappa più piccola ne sporcava i bordi), corretto prima dell'uso. 303 test verdi.
+- TODO: RL con la vista a partire dalle ultime reti, verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`). Gli ingressi della minaccia non sono stati verificati da soli.
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.

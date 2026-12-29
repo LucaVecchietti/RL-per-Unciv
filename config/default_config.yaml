@@ -175,6 +175,8 @@ decision:
     epochs: 4
     batch_size: 512
     learning_rate: 0.0001
+    sight_channels: 16            # canali della rete che guarda mappa e rivali (0 = le reti non li vedono)
+    sight_learning_rate: 0.0005   # la vista parte da zero e deve imparare più in fretta del resto
     clip: 0.2
     lambda: 0.95
     defeat: {survival: 0.1, ranking: 0.2}   # una vittoria vale 1; una sconfitta da vivi 0,1-0,3, un'eliminazione al massimo 0,1

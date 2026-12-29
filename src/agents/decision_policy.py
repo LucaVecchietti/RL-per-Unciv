@@ -1,11 +1,13 @@
 """Reti che assegnano un punteggio a ogni opzione legale di una decisione, più una stima di vittoria."""
 
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Iterable, Optional, Sequence
 
 import numpy as np
 import torch
 from torch import nn
+
+from src.agents.sight import Look, SightNet, look_of
 
 RANKING_SIZE = 10
 _STATS = 7            # rese di una città (ordine di Stat nel motore)
@@ -23,7 +25,7 @@ _UNIT_NUMBERS = 20     # descrizione dell'unità (RlUnits.View.describe), seguit
 _PURPOSES = 18         # scopi di un'unità: l'opzione è il primo passo verso ciascuno? (RlUnits.withPurposes)
 _ACTION_NUMBERS = 8    # numeri propri di attacchi e miglioramenti
 
-Encoded = tuple[np.ndarray, np.ndarray, np.ndarray]
+Encoded = tuple  # (stato, indici delle opzioni, caratteristiche delle opzioni) e, per le reti che vedono la mappa, uno sguardo (Look)
 
 
 def _squash(values: Sequence[float]) -> np.ndarray:
@@ -362,8 +364,10 @@ ENCODERS = {encoder.domain: encoder for encoder in (CivEncoder, CityEncoder, Buy
                                                GovernEncoder, MinorEncoder)}
 
 
-def collate(encoded: Sequence[Encoded]) -> tuple[torch.Tensor, ...]:
-    """Unisce decisioni con numero diverso di opzioni: (stati, indici, caratteristiche, maschera)."""
+def collate(encoded: Sequence[Encoded]) -> tuple:
+    """Unisce decisioni con numero diverso di opzioni: (stati, indici, caratteristiche, maschera) e, se ci sono, l'elenco degli sguardi."""
+    looks = [row[3] for row in encoded if len(row) > 3]
+    encoded = [row[:3] for row in encoded]
     width = max(len(ids) for _, ids, _ in encoded)
     states = torch.from_numpy(np.stack([state for state, _, _ in encoded]).astype(np.float32))
     ids = np.zeros((len(encoded), width), dtype=np.int64)
@@ -372,30 +376,45 @@ def collate(encoded: Sequence[Encoded]) -> tuple[torch.Tensor, ...]:
     for row, (_, option_ids, option_features) in enumerate(encoded):
         n = len(option_ids)
         ids[row, :n], features[row, :n], mask[row, :n] = option_ids, option_features, True
-    return states, torch.from_numpy(ids), torch.from_numpy(features), torch.from_numpy(mask)
+    return states, torch.from_numpy(ids), torch.from_numpy(features), torch.from_numpy(mask), *([looks] if looks else [])
 
 
 class DecisionPolicy(nn.Module):
     """Punteggio per opzione (le opzioni non legali non esistono) e logit di vittoria."""
 
-    def __init__(self, encoder: CivEncoder, hidden: int, embedding: int) -> None:
+    def __init__(self, encoder: CivEncoder, hidden: int, embedding: int, sight: int = 0) -> None:
+        """`sight`: canali con cui guarda la mappa e i rivali (vedi `SightNet`); 0 = non li vede."""
         super().__init__()
         self.encoder = encoder
-        self.sizes = {"hidden": hidden, "embedding": embedding}
+        self.sizes = {"hidden": hidden, "embedding": embedding, **({"sight": sight} if sight else {})}
         self.trunk = nn.Sequential(nn.Linear(encoder.state_size, hidden), nn.ReLU(),
                                    nn.Linear(hidden, hidden), nn.ReLU())
         self.options = nn.Embedding(len(encoder.index), embedding)
         self.scorer = nn.Sequential(nn.Linear(hidden + embedding + encoder.option_features, hidden), nn.ReLU(),
                                     nn.Linear(hidden, 1))
         self.value = nn.Linear(hidden, 1)
+        vocabulary = encoder.vocabulary
+        self.sight = SightNet([scale for _, scale in vocabulary["layers"]], len(vocabulary["cards"]), sight, hidden) if sight else None
 
     def forward(self, states: torch.Tensor, ids: torch.Tensor, features: torch.Tensor,
-                mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Restituisce (logit delle opzioni, logit di vittoria)."""
-        hidden = self.trunk(states)
+                mask: torch.Tensor, looks: Optional[Sequence[Look]] = None) -> tuple[torch.Tensor, torch.Tensor]:
+        """Restituisce (logit delle opzioni, logit di vittoria). Senza `looks` decide come se non vedesse la mappa."""
+        first = self.trunk[0](states)
+        if self.sight is not None and looks:
+            seen, seen_options = self.sight(looks, ids.shape[1])
+            first = first + seen
+        hidden = self.trunk[1:](first)
         wide = hidden.unsqueeze(1).expand(-1, ids.shape[1], -1)
-        scores = self.scorer(torch.cat([wide, self.options(ids), features], dim=-1)).squeeze(-1)
+        scores = self.scorer[0](torch.cat([wide, self.options(ids), features], dim=-1))
+        if self.sight is not None and looks:
+            scores = scores + seen_options
+        scores = self.scorer[1:](scores).squeeze(-1)
         return scores.masked_fill(~mask, -1e9), self.value(hidden).squeeze(-1)
+
+    def encode(self, decision: dict) -> Encoded:
+        """Come il codificatore, con in più lo sguardo se la rete vede la mappa e il motore l'ha mandata."""
+        look = look_of(decision) if self.sight is not None else None
+        return (*self.encoder.encode(decision), *([look] if look else []))
 
     @torch.no_grad()
     def choose(self, decision: dict, sample: bool = False) -> int:
@@ -412,22 +431,33 @@ class DecisionPolicy(nn.Module):
             return teacher
         if len(known) < len(options):
             decision = {**decision, "options": [options[i] for i in known]}
-        logits, _ = self(*collate([self.encoder.encode(decision)]))
+            if decision.get("cells"):
+                decision["cells"] = [decision["cells"][i] for i in known]
+        logits, _ = self(*collate([self.encode(decision)]))
         if sample:
             return known[int(torch.distributions.Categorical(logits=logits[0]).sample())]
         return known[int(logits[0].argmax())]
 
-    def extended(self, vocabulary: dict) -> "DecisionPolicy":
+    def extended(self, vocabulary: dict, sight: int = 0) -> "DecisionPolicy":
         """
         Copia che conosce anche i nomi di `vocabulary` (altra versione, mod) e riceve la descrizione della partita (civiltà, rivali, mappa, avanzamento verso le vittorie, minacce).
 
         Con i soli nomi di prima le scelte non cambiano. Una voce nuova parte uguale a quella a cui somiglia
         (`vocabulary["similar"]`: ciò che sostituisce); senza somiglianze parte neutra: ingresso a zero e opzione media.
+        Con `sight` canali comincia anche a vedere la mappa e i rivali, se `vocabulary` li descrive e non li vedeva già.
         """
         similar = vocabulary.get("similar", {})
         merged = merge_vocabularies(self.encoder.vocabulary, vocabulary)
-        policy = DecisionPolicy(type(self.encoder)(merged), **self.sizes)
-        weights = {k: v.clone() for k, v in self.state_dict().items()}
+        sizes = {**self.sizes, "sight": self.sizes.get("sight", sight if "layers" in merged else 0)}
+        with torch.random.fork_rng():
+            torch.manual_seed(0)  # stessi pesi iniziali a ogni avvio: un ciclo di RL interrotto riconosce le sue partite
+            policy = DecisionPolicy(type(self.encoder)(merged), **sizes)
+        weights = {**policy.state_dict(), **{k: v.clone() for k, v in self.state_dict().items()}}
+        for key in ("sight.stem.weight", "sight.cards.weight"):  # livelli o numeri aggiunti in coda: ingresso a zero
+            if key in weights and weights[key].shape != policy.state_dict()[key].shape:
+                wider = torch.zeros_like(policy.state_dict()[key])
+                wider[:, :weights[key].shape[1]] = weights[key]
+                weights[key] = wider
         old, new = weights["trunk.0.weight"], torch.zeros_like(policy.trunk[0].weight)
         columns = {label: i for i, label in enumerate(self.encoder.state_labels())}
         for i, label in enumerate(policy.encoder.state_labels()):
@@ -463,6 +493,8 @@ class DecisionAgent:
 
     def __init__(self, policies: Iterable[DecisionPolicy]) -> None:
         self._by_type: dict[str, DecisionPolicy] = {}
+        policies = list(policies)
+        self._views = any(policy.sight is not None for policy in policies)
         for policy in policies:
             for kind in policy.encoder.types:
                 if kind in self._by_type:
@@ -476,8 +508,8 @@ class DecisionAgent:
 
     @property
     def types(self) -> list[str]:
-        """Tipi di decisione gestiti."""
-        return list(self._by_type)
+        """Cosa chiedere al motore: i tipi di decisione gestiti e, se una rete vede la mappa, "view"."""
+        return [*self._by_type, *(["view"] if self._views else [])]
 
     def choose(self, decision: dict) -> int:
         """Opzione migliore secondo la rete competente."""

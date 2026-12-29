@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+from src.agents.sight import View
 from src.utils.live_view import LiveView
 from src.utils.scenarios import Scenario
 
@@ -106,9 +107,17 @@ class DecisionGame:
     def _dialogue(self, choose: Optional[Chooser], live: Optional[LiveView], keep: Optional[Keeper]) -> tuple[list[dict], dict]:
         """Risponde alle domande del motore fino alla riga di fine."""
         decisions: list[dict] = []
+        view: Optional[View] = None
         while True:
-            line = self._read(("D ", "Q ", "E ", "M "))
+            line = self._read(("D ", "Q ", "E ", "M ", "W "))
             payload = self._parse(line)
+            if line[0] == "W":
+                if view:
+                    view.memo.clear()  # serviva solo a rispondere in fretta alle domande del suo turno
+                view = View.from_engine(payload)
+                continue
+            if view and line[0] in "DQ":
+                payload["view"] = view
             if line[0] == "M":
                 if live:
                     live.snapshot(payload)
@@ -117,6 +126,8 @@ class DecisionGame:
             if line[0] == "E":
                 if live:
                     live.finish(payload)
+                if view:
+                    view.memo.clear()
                 return decisions, payload
             if line[0] == "Q":
                 payload["action"] = int(choose(payload))
