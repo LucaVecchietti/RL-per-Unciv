@@ -10,6 +10,7 @@ import json
 import pickle
 import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
@@ -189,6 +190,28 @@ def update(policy: DecisionPolicy, optimizer: torch.optim.Optimizer, batch: dict
     return {"kl_maestro": kl}
 
 
+def train_domains(policies: dict[str, DecisionPolicy], references: dict[str, DecisionPolicy], optimizers: dict[str, torch.optim.Optimizer],
+                  games: list[tuple], hyper: dict) -> dict[str, float]:
+    """
+    Aggiorna una rete per ambito, `update_workers` insieme con `update_threads` thread ciascuna: le reti sono piccole e
+    indipendenti, e molti thread su una sola rendono poco.
+
+    Args:
+        games: (decisioni compresse per ambito, esito, viste) di ogni partita.
+
+    Returns:
+        Distanza dal maestro di ogni ambito.
+    """
+    def train(domain: str) -> float:
+        torch.set_num_threads(hyper["update_threads"])  # vale per il thread che la chiama
+        batch = build_batch(policies[domain], references[domain], ((unpack(decisions[domain]), result, seen) for decisions, result, seen in games),
+                            hyper["lambda"])
+        return update(policies[domain], optimizers[domain], batch, hyper)["kl_maestro"]
+
+    with ThreadPoolExecutor(hyper["update_workers"]) as pool:
+        return dict(zip(policies, pool.map(train, policies)))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="RL sulle decisioni")
     parser.add_argument("--config", default="config/default_config.yaml")
@@ -270,15 +293,10 @@ if __name__ == "__main__":
         del done
         if not games:
             raise RuntimeError("nessuna partita completata")
-        torch.set_num_threads(cfg["workers"])
-        report = {}
+        report = {"kl_maestro" if len(domains) == 1 else f"kl_{domain}": kl
+                  for domain, kl in train_domains(policies, references, optimizers, games, hyper).items()}
         for domain, policy in policies.items():
-            batch = build_batch(policy, references[domain], ((unpack(decisions[domain]), result, seen) for decisions, result, seen in games),
-                                hyper["lambda"])
-            kl = update(policy, optimizers[domain], batch, hyper)["kl_maestro"]
-            report["kl_maestro" if len(domains) == 1 else f"kl_{domain}"] = kl
             policy.save(folder / f"rl_{domain}_latest.pt")
-            del batch  # prima di preparare quello dell'ambito dopo
         pending.clear()
         wins = sum(result["won"] for _, result, _ in games)
         played, won = played + len(games), won + wins

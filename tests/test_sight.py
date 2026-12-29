@@ -11,7 +11,7 @@ import torch
 from src.agents.decision_policy import CityEncoder, CivEncoder, DecisionAgent, DecisionPolicy, UnitEncoder, collate
 from src.agents.sight import HexConv, Look, SightNet, View, detach_views, look_of
 from tests.test_decisions import VOCABULARY, make_build, make_decision, make_unit_decision
-from train_decision_rl import build_batch, compact, restore, sample_game, update
+from train_decision_rl import build_batch, compact, pack, restore, sample_game, train_domains, update
 
 SIGHTED = {**VOCABULARY, "layers": [["explored", 1], ["food", 5]], "cards": ["force", "war"]}
 HYPER = {"epochs": 1, "batch_size": 8, "clip": 0.2, "value_weight": 0.5, "reference_weight": 0.02, "max_grad_norm": 0.5}
@@ -153,3 +153,19 @@ def test_update_learns_from_views_shared_between_decisions() -> None:
     after = policy.state_dict()
     for key in ("sight.to_state.weight", "sight.stem.weight", "sight.cards.weight", "trunk.0.weight"):
         assert not torch.equal(before[key], after[key]), key
+
+
+def test_networks_updated_together_all_learn_from_their_own_decisions() -> None:
+    """Più reti aggiornate insieme: ognuna cambia, e ognuna riceve le decisioni del proprio ambito."""
+    policies, packed, seen = {}, {}, []
+    for encoder, make in [(CityEncoder, make_build), (UnitEncoder, make_unit_decision)]:
+        _, policy, decision = sighted(encoder, make())
+        policies[encoder.domain] = policy
+        rows = [compact({**decision, "action": i % 2}, policy) for i in range(8)]
+        packed[encoder.domain] = pack(detach_views(rows, seen))
+    before = {d: p.sight.to_state.weight.clone() for d, p in policies.items()}
+    optimizers = {d: torch.optim.Adam(p.parameters(), lr=0.01) for d, p in policies.items()}
+    hyper = {**HYPER, "lambda": 0.95, "update_workers": 2, "update_threads": 1}
+    distances = train_domains(policies, {d: p.extended(SIGHTED) for d, p in policies.items()}, optimizers, [(packed, {"won": True}, seen)], hyper)
+    assert set(distances) == {"city", "unit"}
+    assert all(not torch.equal(before[d], p.sight.to_state.weight) for d, p in policies.items())

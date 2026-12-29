@@ -184,3 +184,5 @@ decision:
     value_weight: 0.5
     reference_weight: 0.02        # freno all'allontanamento dal maestro
     max_grad_norm: 0.5
+    update_workers: 4             # reti aggiornate insieme, a partite finite
+    update_threads: 2             # thread di calcolo per ognuna
