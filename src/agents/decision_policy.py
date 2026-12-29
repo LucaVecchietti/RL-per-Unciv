@@ -423,7 +423,7 @@ class DecisionPolicy(nn.Module):
 
         Le opzioni che la rete non ha mai conosciuto (altra versione del gioco, mod) non può valutarle: se l'automazione
         ne suggerisce una, o se non ce ne sono altre, vale il suggerimento; altrimenti si sceglie tra quelle conosciute.
-        Con `remember` lascia in `decision["encoded"]` la codifica usata, per chi deve conservarla (se conosce tutte le opzioni).
+        Con `remember`, se conosce tutte le opzioni, lascia nella decisione la codifica usata ("encoded") e la vittoria stimata ("value").
         """
         options = decision["options"]
         known = [i for i, option in enumerate(options) if option[0] in self.encoder.index]
@@ -435,9 +435,9 @@ class DecisionPolicy(nn.Module):
             if decision.get("cells"):
                 decision["cells"] = [decision["cells"][i] for i in known]
         encoded = self.encode(decision)
+        logits, value = self(*collate([encoded]))
         if remember and len(known) == len(options):
-            decision["encoded"] = encoded
-        logits, _ = self(*collate([encoded]))
+            decision.update(encoded=encoded, value=torch.sigmoid(value).item())
         if sample:
             return known[int(torch.distributions.Categorical(logits=logits[0]).sample())]
         return known[int(logits[0].argmax())]

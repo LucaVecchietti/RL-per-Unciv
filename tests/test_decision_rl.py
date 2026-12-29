@@ -8,7 +8,7 @@ import torch
 
 from src.agents.decision_policy import CivEncoder, DecisionPolicy, collate
 from tests.test_decisions import VOCABULARY, make_decision
-from train_decision_rl import advantages, build_batch, compact, outcome, pack, predict, sample_game, unpack, update
+from train_decision_rl import GameSample, advantages, build_batch, compact, outcome, pack, predict, sample_game, unpack, update
 
 HYPER = {"epochs": 4, "batch_size": 64, "clip": 0.2, "value_weight": 0.5, "reference_weight": 0.0, "max_grad_norm": 0.5}
 
@@ -70,6 +70,36 @@ def test_sampled_game_keeps_advantages_of_the_whole_game():
     batch = build_batch(policy, policy, [(kept, {"won": True})], 0.95)
     assert len(batch["rows"]) == 5 and batch["target"].tolist() == pytest.approx([r["target"] for r in kept])
     assert "gain" not in sample_game(decisions, policy, True, 0.95, 20, np.random.default_rng(0))[0]
+
+
+def test_sample_collected_while_playing_equals_the_whole_game() -> None:
+    """Stessi vantaggi e obiettivi che si avrebbero tenendo tutte le decisioni, con in memoria solo quelle estratte."""
+    torch.manual_seed(0)
+    policy = DecisionPolicy(CivEncoder(VOCABULARY), hidden=16, embedding=4).eval()
+    decisions = [make_decision(opponent=[i] * 10) for i in range(30)]
+    values = torch.sigmoid(predict(policy, collate([policy.encode(d) for d in decisions]))[1]).numpy().astype(np.float64)
+    gains = advantages(values, 1.0, 0.95)
+    drawn = []
+    for seed in range(200):
+        sample = GameSample(5, np.random.default_rng(seed))
+        for i, decision in enumerate(decisions):
+            played = dict(decision)
+            played["action"] = policy.choose(played, remember=i % 2 == 0)  # senza "remember" la stima si calcola a parte
+            sample.add(played, policy)
+            assert len(sample._rows) <= 5
+        rows = sample.finish(1.0, 0.95)
+        assert len(rows) == 5
+        for row in rows:
+            position = next(i for i, d in enumerate(decisions) if np.array_equal(compact({**d, "action": 0}, policy)["encoded"][0], row["encoded"][0]))
+            drawn.append(position)
+            assert row["gain"] == pytest.approx(gains[position], abs=1e-4)
+            assert row["target"] == pytest.approx(min(1.0, values[position] + gains[position]), abs=1e-4)
+    counts = np.bincount(drawn, minlength=30)  # attese 33 per ognuna
+    assert counts.min() > 12 and counts.max() < 60
+    short = GameSample(50, np.random.default_rng(0))
+    for decision in decisions:
+        short.add({**decision, "action": 0}, policy)
+    assert len(short.finish(0.0, 0.95)) == 30
 
 
 def test_pack_keeps_the_decisions_and_shrinks_them() -> None:

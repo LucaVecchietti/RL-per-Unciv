@@ -12,7 +12,7 @@ import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable
 
 import numpy as np
 import torch
@@ -86,6 +86,42 @@ def restore(row: tuple, views: list[View]) -> tuple:
     """Decisione codificata con la sua vista al posto del numero lasciato da `detach_views`."""
     *encoded, look = row
     return (*encoded, look._replace(view=views[look.view])) if isinstance(look, Look) and isinstance(look.view, int) else row
+
+
+class GameSample:
+    """
+    Campione casuale di al massimo `limit` decisioni di una partita, raccolto mentre si gioca.
+
+    Tutte le decisioni sulle unità di una partita occuperebbero centinaia di MB: di quelle non estratte resta solo la
+    vittoria stimata, che serve ai vantaggi.
+    """
+
+    def __init__(self, limit: int, rng: np.random.Generator) -> None:
+        self._limit, self._rng = limit, rng
+        self._values: list[float] = []
+        self._rows: dict[int, dict] = {}  # posizione nella partita -> decisione ridotta
+        self._slots: list[int] = []
+
+    def add(self, decision: dict, policy: DecisionPolicy) -> None:
+        """Aggiunge la prossima decisione, presa da `policy`: ognuna ha la stessa probabilità di restare."""
+        position = len(self._values)
+        value = decision.get("value")
+        self._values.append(float(win_chances(policy, [policy.encode(decision)])[0]) if value is None else value)
+        if position < self._limit:
+            self._slots.append(position)
+        else:
+            slot = int(self._rng.integers(position + 1))
+            if slot >= self._limit:
+                return
+            del self._rows[self._slots[slot]]
+            self._slots[slot] = position
+        self._rows[position] = compact(decision, policy)
+
+    def finish(self, final: float, lam: float) -> list[dict]:
+        """Decisioni estratte, in ordine di gioco, con vantaggio e obiettivo calcolati sull'intera partita finita con esito `final`."""
+        values = np.array(self._values)
+        gain = advantages(values, final, lam)
+        return [{**self._rows[i], "gain": gain[i], "target": float(np.clip(values[i] + gain[i], 0.0, 1.0))} for i in sorted(self._rows)]
 
 
 @torch.no_grad()
@@ -209,20 +245,21 @@ def game_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], d
         policy = owner.get(decision["type"])
         return policy.choose(decision, sample=True, remember=True) if policy else others.choose(decision)
 
-    def keep(decision: dict) -> Optional[dict]:
-        policy = owner.get(decision["type"])
-        return {"type": decision["type"], **compact(decision, policy)} if policy else None
-
     def task(game: DecisionGame, seed: int) -> dict:
+        samples = {domain: GameSample(hyper["max_decisions"], np.random.default_rng(seed)) for domain in policies}
+
+        def keep(decision: dict) -> None:
+            policy = owner.get(decision["type"])
+            if policy:
+                samples[policy.encoder.domain].add(decision, policy)
+
         scenario = make_scenario(varied_settings(cfg), seed) if varied else None
-        decisions, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"], types, choose,
+        _, result = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"], types, choose,
                                       make_live_view(config, game.slot, "rl"), cfg["live"]["turns"], scenario, keep)
         limit = (scenario and scenario.max_turns) or cfg["max_turns"]
         result = {**result, "outcome": outcome(result, limit, hyper["defeat"])}
         seen: list[View] = []
-        packed = {domain: pack(detach_views(sample_game([d for d in decisions if d["type"] in policy.encoder.types], policy, result["outcome"],
-                                                        hyper["lambda"], hyper["max_decisions"], np.random.default_rng(seed)), seen))
-                  for domain, policy in policies.items()}
+        packed = {domain: pack(detach_views(sample.finish(result["outcome"], hyper["lambda"]), seen)) for domain, sample in samples.items()}
         return {"game": (packed, result, seen)}
 
     return task
