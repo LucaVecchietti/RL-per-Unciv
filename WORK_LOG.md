@@ -205,7 +205,9 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Attivato il motore con turni rimasti e avanzamento verso le vittorie (`Unciv-5.0.10.jar`). RL notturno `piazza_*` da `nuovo_*` con ingressi e ricompensa nuovi. I due cambiamenti sono provati insieme: un eventuale guadagno non dirà quale dei due conta.
 - `run_games` si adatta alla memoria (`decision.memory`, `src/utils/memory.py`): sotto 3,5 GB liberi gioca una partita alla volta e chiude le JVM in attesa, poi risale a 3 da solo.
 - Le partite del ciclo di RL si salvano una per una (`src/utils/pending_games.py`, cartella `rl_ciclo_*`) e si riprendono solo se le reti sono le stesse. Prima un'interruzione perdeva il ciclo intero: il 28/12 è andata persa un'ora (22:08-23:07) con Minecraft aperto.
-- TODO: confrontare `piazza` con `tempi_nuovo` e adottarlo solo se migliore (allora aggiornare anche `Unciv-5.0.10-agente.jar`); analizzare le eliminazioni (77 su 240, mediana a circa metà della durata massima).
+- Notte 28-29/12: 14 cicli di RL (895 partite), 6 partite insieme con il PC libero (circa 160 partite l'ora). Una partita saltata: "No Continents on this map!" (generatore di mappe di Unciv).
+- Verifica sulle stesse 240 partite: `piazza` 102 vinte e 61 eliminazioni, `nuovo` 97 e 77, `tempi` 93 e 67, AI integrata 44 e 65. Contro `nuovo`: vittorie +2,1 punti (errore standard 3,6), eliminazioni -6,7 (3,4). Il guadagno di vittorie non è dimostrato: `piazza` non è adottato, resta `nuovo`; l'RL riprende da `piazza`.
+- TODO: analizzare le eliminazioni con le partite tracciate (guerre, forza, città per turno); poi RL da `piazza` e nuova verifica (se adottato, aggiornare anche `Unciv-5.0.10-agente.jar`).
 
 ### Motore versionato
 - `engine/`: patch delle modifiche al fork + commit base + istruzioni di build. Eseguire `bash engine/save_patch.sh` dopo ogni modifica al motore.
