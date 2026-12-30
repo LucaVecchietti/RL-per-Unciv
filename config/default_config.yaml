@@ -177,6 +177,15 @@ decision:
     learning_rate: 0.001
     value_weight: 0.1             # bassa: gli esiti sono uno per partita, e una mappa si impara facilmente a memoria
     validation_fraction: 0.15     # quota di PARTITE tenuta da parte
+  trials:                         # record_trials.py: confronti tra scelte, per la rete madre
+    seeds_start: 10000000         # mappe disgiunte da registrazione, RL e valutazione
+    save_turns: 10                # turni tra un salvataggio e l'altro
+    turns_per_game: 12            # salvataggi da cui partire, estratti a caso
+    trials_per_turn: 12           # decisioni cambiate da ciascuno, ambiti a rotazione
+    horizons: [10, 30]            # turni Quick dopo i quali si misura la situazione
+    window: 4                     # la misura è la media su questi ultimi turni
+    plausible: 0.5                # quota di alternative estratte secondo la rete; le altre a caso
+    recent: 16                    # decisioni precedenti dello stesso turno conservate con ogni confronto
   rl:
     seeds_start: 2000000          # mappe disgiunte da valutazione e registrazione
     seeds_end: 9000000
