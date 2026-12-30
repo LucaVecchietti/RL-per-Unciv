@@ -186,6 +186,18 @@ decision:
     window: 4                     # la misura è la media su questi ultimi turni
     plausible: 0.5                # quota di alternative estratte secondo la rete; le altre a caso
     recent: 16                    # decisioni precedenti dello stesso turno conservate con ogni confronto
+  mother:                         # train_mother.py: la rete che vota ogni opzione di ogni decisione
+    horizon: 30                   # tra quelli di `trials.horizons`
+    hidden: 128
+    embedding: 16                 # per ogni ambito e per ogni decisione precedente
+    epochs: 60
+    patience: 8
+    batch_size: 256
+    learning_rate: 0.0005
+    weight_decay: 0.01
+    dropout: 0.2
+    folds: 5                      # gruppi di PARTITE tenuti da parte a turno
+    limit: 0.2                    # differenze di vittoria stimata oltre questa contano come questa: le più grandi sono quasi sempre caso
   rl:
     seeds_start: 2000000          # mappe disgiunte da valutazione e registrazione
     seeds_end: 9000000

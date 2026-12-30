@@ -399,6 +399,12 @@ class DecisionPolicy(nn.Module):
     def forward(self, states: torch.Tensor, ids: torch.Tensor, features: torch.Tensor,
                 mask: torch.Tensor, looks: Optional[Sequence[Look]] = None) -> tuple[torch.Tensor, torch.Tensor]:
         """Restituisce (logit delle opzioni, logit di vittoria). Senza `looks` decide come se non vedesse la mappa."""
+        hidden, scores = self.features(states, ids, features, looks)
+        return self.scorer[1:](scores).squeeze(-1).masked_fill(~mask, -1e9), self.value(hidden).squeeze(-1)
+
+    def features(self, states: torch.Tensor, ids: torch.Tensor, features: torch.Tensor,
+                 looks: Optional[Sequence[Look]] = None) -> tuple[torch.Tensor, torch.Tensor]:
+        """Ciò che la rete ha capito, prima di dare i punteggi: (situazione, ogni opzione in quella situazione), di `hidden` numeri ciascuna."""
         first = self.trunk[0](states)
         if self.sight is not None and looks:
             seen, seen_options = self.sight(looks, ids.shape[1])
@@ -408,8 +414,7 @@ class DecisionPolicy(nn.Module):
         scores = self.scorer[0](torch.cat([wide, self.options(ids), features], dim=-1))
         if self.sight is not None and looks:
             scores = scores + seen_options
-        scores = self.scorer[1:](scores).squeeze(-1)
-        return scores.masked_fill(~mask, -1e9), self.value(hidden).squeeze(-1)
+        return hidden, scores
 
     def encode(self, decision: dict) -> Encoded:
         """Come il codificatore, con in più lo sguardo se la rete vede la mappa e il motore l'ha mandata."""
