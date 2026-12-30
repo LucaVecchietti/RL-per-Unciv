@@ -2962,7 +2962,7 @@ index 6b644b9e504f4d8656f72100d43e7f447b344b7d..50d3e547d94714e4997938922404741e
      }
      fun tryMoveToTile(tileView: TileView): Boolean {
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index ccda80c8bc59126edc536cf9349141aaa3536f35..32c67d0884ce45b20470a96ce7ab6b8367e461da 100644
+index ccda80c8bc59126edc536cf9349141aaa3536f35..60fed1dbf6b2cc2616d13d7b0394a1b5cf2ebed6 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -2973,7 +2973,7 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..32c67d0884ce45b20470a96ce7ab6b83
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -36,9 +37,468 @@ import kotlin.system.exitProcess
+@@ -36,9 +37,479 @@ import kotlin.system.exitProcess
  
  internal object DesktopLauncher {
  
@@ -3113,6 +3113,17 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..32c67d0884ce45b20470a96ce7ab6b83
 +                                        java.io.File(parts[2]).writeText(UncivFiles.gameInfoToString(gameInfo, forceZip = true, updateChecksum = true), Charsets.UTF_8)
 +                                        java.io.File(parts[2] + ".preview").writeText(UncivFiles.gameInfoToString(gameInfo.asPreview()), Charsets.UTF_8)
 +                                    }
++                                } catch (e: Throwable) {
++                                    e.printStackTrace()
++                                    println("error " + "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' '))
++                                }
++                                System.out.flush()
++                            } else if (trimmed.startsWith("resume ")) {
++                                // resume <file partita> <ultimo turno> <tipi> → riprende una partita salvata da RlSession e la gioca fino a quel turno; il file non cambia
++                                try {
++                                    val parts = trimmed.split(" ")
++                                    val gameInfo = UncivFiles.gameInfoFromString(java.io.File(parts[1]).readText(Charsets.UTF_8))
++                                    RlSession(gameInfo, parts[3].split(",").toSet(), reader).play(parts[2].toInt())
 +                                } catch (e: Throwable) {
 +                                    e.printStackTrace()
 +                                    println("error " + "${e.javaClass.simpleName}: ${e.message}".replace('\n', ' ').replace('\r', ' '))
@@ -3444,10 +3455,10 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..32c67d0884ce45b20470a96ce7ab6b83
          if (createGameArg != null) {
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..ecb5d34e20f2bfb411276d11060ed6e53cc9fee3
+index 0000000000000000000000000000000000000000..7082f7df2b0390ad38f8008d95ca12ce9c479d56
 --- /dev/null
 +++ b/desktop/src/com/unciv/app/desktop/RlSession.kt
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,384 @@
 +package com.unciv.app.desktop
 +
 +import com.unciv.UncivGame
@@ -3460,6 +3471,7 @@ index 0000000000000000000000000000000000000000..ecb5d34e20f2bfb411276d11060ed6e5
 +import com.unciv.logic.automation.RlThreat
 +import com.unciv.logic.automation.RlVictory
 +import com.unciv.logic.city.City
++import com.unciv.logic.files.UncivFiles
 +import com.unciv.logic.civilization.Civilization
 +import com.unciv.logic.civilization.PlayerType
 +import com.unciv.logic.map.mapunit.MapUnit
@@ -3486,7 +3498,8 @@ index 0000000000000000000000000000000000000000..ecb5d34e20f2bfb411276d11060ed6e5
 + *
 + * Righe emesse: `D {json}` decisione registrata (scelta del maestro applicata), `Q {json}` domanda all'agente
 + * (attende `act <indice>`), `E {json}` fine partita.
-+ * `M {json}` istantanea della partita ogni [liveEvery] turni e alla fine (0 = mai); attende `go`, così chi guarda detta il ritmo.
++ * `M {json}` istantanea della partita ogni [liveEvery] turni e alla fine (0 = mai); attende `go`, così chi guarda detta il ritmo;
++ * prima di `go` si può chiedere `save <file>`: la partita a inizio turno, da riprendere con il comando `resume`.
 + * Con "view" tra i tipi, prima della prima domanda di ogni turno (e quando cambia una guerra) `W {json}`: la mappa e i rivali che il giocatore vede
 + * ([RlSight]); le decisioni riportano le celle a cui si riferiscono: "at" la propria, "cells" quelle delle opzioni (-1 = nessuna).
 + * [agentTypes] vuoto = solo registrazione; altrimenti i tipi non elencati restano al motore e non vengono emessi.
@@ -3657,7 +3670,12 @@ index 0000000000000000000000000000000000000000..ecb5d34e20f2bfb411276d11060ed6e5
 +            "\"me\":${ranking(civ)},\"opp\":${ranking(opponent)},\"cities\":[${civ.cities.size},${opponent.cities.size}]," +
 +            "\"map\":{\"tiles\":$tiles,\"cities\":$cities}}")
 +        System.out.flush()
-+        if (reader.readLine() != "go") throw Aborted()
++        while (true) {
++            val answer = reader.readLine() ?: throw Aborted()
++            if (answer == "go") return
++            if (!answer.startsWith("save ")) throw Aborted()
++            java.io.File(answer.removePrefix("save ")).writeText(UncivFiles.gameInfoToString(game, forceZip = true), Charsets.UTF_8)
++        }
 +    }
 +
 +    /** Turni riportati alla velocità Quick, quella delle prime reti: a parità di numero la partita è allo stesso punto. */

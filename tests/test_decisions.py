@@ -35,6 +35,10 @@ for line in sys.stdin:
     elif p[0] == "play" and p[2] == "14": sys.exit(1)
     elif p[0] == "play" and p[2] == "15":
         import time; time.sleep(60)
+    elif p[0] == "play" and p[2] == "16":
+        print('M {"turn": 10}', flush=True)
+        print('E {"heard": %s, "every": %s}' % (json.dumps([l.strip() for l in iter(sys.stdin.readline, "go\n")]), p[6]), flush=True)
+    elif p[0] == "resume": print('E {"until": %s, "types": "%s"}' % (p[2], p[3]), flush=True)
     elif p[0] == "play" and p[5] == "-":
         print('D {"type": "tech", "teacher": 1}'); print('E {"won": true}', flush=True)
     elif p[0] == "play":
@@ -82,6 +86,15 @@ def test_silent_engine_times_out(game):
     game._timeout = 1
     with pytest.raises(EngineError):
         game.play("Prince", 15, "Rome", 10)
+
+
+def test_game_can_be_saved_at_a_turn_and_resumed(game, tmp_path):
+    path = tmp_path / "turno.sav"
+    asked = []
+    _, result = game.play("Prince", 16, "Rome", 50, ["tech"], lambda _: 0, save=lambda turn: asked.append(turn) or path, save_turns=10)
+    assert asked == [10] and result == {"heard": [f"save {path.resolve()}"], "every": 10}
+    assert game.play("Prince", 16, "Rome", 50, ["tech"], lambda _: 0, save=lambda turn: None, save_turns=10)[1]["heard"] == []
+    assert game.resume(path, 30, ["tech", "unit"], lambda _: 0)[1] == {"until": 30, "types": "tech,unit"}
 
 
 def test_types_and_choose_go_together(game):

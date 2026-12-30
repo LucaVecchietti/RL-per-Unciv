@@ -12,6 +12,7 @@ from src.utils.scenarios import Scenario
 
 Chooser = Callable[[dict], int]
 Keeper = Callable[[dict], Optional[dict]]
+Saver = Callable[[int], Optional[Path]]
 
 
 class EngineError(RuntimeError):
@@ -58,7 +59,8 @@ class DecisionGame:
     def play(self, difficulty: str, seed: int, opponent: str, max_turns: int,
              types: Iterable[str] = (), choose: Optional[Chooser] = None,
              live: Optional[LiveView] = None, live_turns: int = 0,
-             scenario: Optional[Scenario] = None, keep: Optional[Keeper] = None) -> tuple[list[dict], dict]:
+             scenario: Optional[Scenario] = None, keep: Optional[Keeper] = None,
+             save: Optional[Saver] = None, save_turns: int = 0) -> tuple[list[dict], dict]:
         """
         Gioca una partita.
 
@@ -68,6 +70,7 @@ class DecisionGame:
             live: se presente, riceve un'istantanea della partita ogni `live_turns` turni.
             scenario: civiltà, avversari, mappa ed eventuali velocità e durata; sostituisce `opponent` (e `max_turns`). Senza, duello dell'India su mappa Tiny.
             keep: cosa conservare di ogni decisione (None = nulla); le decisioni complete di una partita occupano centinaia di MB.
+            save: riceve il turno ogni `save_turns` turni e dice in quale file salvare la partita (None = non salvarla); vedi `resume`. Non insieme a `live`.
 
         Returns:
             (decisioni, risultato); con `choose` ogni decisione contiene anche "action".
@@ -75,19 +78,34 @@ class DecisionGame:
         types = list(types)
         if bool(types) != (choose is not None):
             raise ValueError("types e choose vanno indicati insieme")
+        if live and save:
+            raise ValueError("live e save non vanno insieme")
+        every = live_turns if live else save_turns if save else 0
         setting = ""
         if scenario:
             opponent, setting = scenario.arguments
             max_turns = scenario.max_turns or max_turns
         self._send(f"play {difficulty} {seed} {opponent} {max_turns} {','.join(types) or '-'}"
-                   + (f" {live_turns if live else 0} {setting}" if setting else f" {live_turns}" if live else ""))
+                   + (f" {every} {setting}" if setting else f" {every}" if every else ""))
         if live:
             if scenario:
                 rival = scenario.opponents[0] if len(scenario.opponents) == 1 else f"Primo di {len(scenario.opponents)} rivali"
                 live.start(seed, difficulty, rival, max_turns, scenario.nation, f"{scenario.map_type}, {scenario.map_size}")
             else:
                 live.start(seed, difficulty, opponent, max_turns)
-        return self._dialogue(choose, live, keep)
+        return self._dialogue(choose, live, keep, save)
+
+    def resume(self, source: Path, until: int, types: Iterable[str], choose: Chooser, keep: Optional[Keeper] = None) -> tuple[list[dict], dict]:
+        """
+        Riprende la partita salvata in `source` da `play` e la gioca fino al turno `until` (o alla fine, se arriva prima).
+
+        `source` non viene modificato, quindi si può riprendere più volte. Restituisce come `play`.
+        """
+        path = str(Path(source).resolve())
+        if " " in path:
+            raise ValueError("il protocollo del motore non ammette spazi nei percorsi")
+        self._send(f"resume {path} {until} {','.join(types)}")
+        return self._dialogue(choose, None, keep)
 
     def play_turn(self, source: Path, target: Path, nation: str, types: Iterable[str], choose: Chooser,
                   keep: Optional[Keeper] = None, end_turn: bool = True) -> tuple[list[dict], dict]:
@@ -104,7 +122,8 @@ class DecisionGame:
         self._send(f"playturn {paths[0]} {paths[1]} {nation.replace(' ', '_')} {','.join(types)}" + ("" if end_turn else " moves"))
         return self._dialogue(choose, None, keep)
 
-    def _dialogue(self, choose: Optional[Chooser], live: Optional[LiveView], keep: Optional[Keeper]) -> tuple[list[dict], dict]:
+    def _dialogue(self, choose: Optional[Chooser], live: Optional[LiveView], keep: Optional[Keeper],
+                  save: Optional[Saver] = None) -> tuple[list[dict], dict]:
         """Risponde alle domande del motore fino alla riga di fine."""
         decisions: list[dict] = []
         view: Optional[View] = None
@@ -121,6 +140,11 @@ class DecisionGame:
             if line[0] == "M":
                 if live:
                     live.snapshot(payload)
+                if save and (path := save(payload["turn"])):
+                    path = str(Path(path).resolve())
+                    if " " in path:
+                        raise ValueError("il protocollo del motore non ammette spazi nei percorsi")
+                    self._send(f"save {path}")
                 self._send("go")
                 continue
             if line[0] == "E":
