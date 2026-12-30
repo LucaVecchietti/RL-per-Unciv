@@ -26,3 +26,14 @@ Il voto vale per OGNI scelta, passi delle unità compresi, "anche se deve fare 1
 ## Tempi
 Misurato il 30/12: circa 140 partite intere l'ora con 5 in parallelo, quindi 100.000 partite intere = circa 30 giorni senza pause.
 I confronti sono pezzi di partita e costano meno: da misurare. Tutto deve essere riprendibile dopo un'interruzione.
+Misurato la sera del 30/12: circa 10 partite l'ora con 5 processi, cioè 1.400 confronti l'ora (33.000 al giorno).
+
+## Prima misura: 40 partite, 5.599 confronti (30/12)
+- Il voto della prima versione (impara a 30 turni, una rete sola) è al livello del caso: accordo +0,014.
+- A 30 turni il metro è molto rumoroso. A 10 turni si impara di più: accordo +0,092 ± 0,017, contro +0,049 delle reti che giocano. Meglio in governo, minori, gestione, civiltà; nulla in città, acquisti, esercito, unità.
+- Il voto imparato a 10 turni vale un po' anche a 30: accordo +0,041 ± 0,012.
+- Seguire il voto a 10 turni non fa guadagnare: ha imparato soprattutto che l'alternativa è peggiore, non quando è migliore.
+- Voto misto (10 e 30 turni, media di 5 reti), giudicato a 30: +0,46 ± 0,23 centesimi nel 10% più spinto. Debole, e scelto dopo aver provato più combinazioni: non basta.
+
+**Conferma, regola fissata prima di vedere i dati nuovi:** voto misto, media di 5 reti, giudicato a 30 turni solo sulle partite raccolte dopo queste.
+Passa se il guadagno nel 10% più spinto supera il doppio del suo errore. Solo allora si scrive il veto; altrimenti si raccoglie ancora o si cambia metro.
