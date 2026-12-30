@@ -1,18 +1,21 @@
 """Lezioni di lettura della mappa."""
 
 import copy
+import pickle
 import zlib
 
 import numpy as np
 import pytest
 import torch
+import yaml
 
+import train_sight
 from src.agents.decision_policy import DecisionPolicy, UnitEncoder
 from src.agents.sight import detach_views
 from tests.test_decisions import make_unit_decision
 from tests.test_sight import make_view, sighted
 from train_decision_rl import compact, pack, unpack
-from train_sight import gather, teach
+from train_sight import gather, record, teach
 
 HYPER = {"epochs": 12, "patience": 12, "batch_size": 16, "learning_rate": 0.01, "value_weight": 0.1, "validation_fraction": 0.25}
 
@@ -74,3 +77,28 @@ def test_too_few_games_are_refused() -> None:
     lessons, views = gather(iter(make_games(policy, decision, True)[:1]), ["unit"], 10)
     with pytest.raises(ValueError, match="servono più partite"):
         teach(policy, blind, lessons["unit"], views, HYPER)
+
+
+def test_recording_asks_what_the_teacher_would_do_with_each_unit(monkeypatch, tmp_path) -> None:
+    """Senza "teach" il motore non dice la scelta del maestro per le unità, e la vista non avrebbe nulla da imparare."""
+    _, policy, decision = sighted(UnitEncoder, make_unit_decision())
+    config = yaml.safe_load(open("config/default_config.yaml", encoding="utf-8"))
+    asked = []
+
+    class Game:
+        slot = 0
+
+        def play(self, difficulty, seed, opponent, limit, types, choose, live, turns, scenario, keep):
+            asked.append(types)
+            played = {**decision, "teacher": 1}
+            played["action"] = choose(played)
+            keep(played)
+            return [], {"won": True, "turn": 10, "me": [5], "opp": [3]}
+
+    monkeypatch.setattr(train_sight, "run_games_apart", lambda config, seeds, setup, payload, workers:
+                        ((seed, setup(config, payload)(Game(), seed)) for seed in seeds))
+    paths = record(config, {"unit": policy}, 2, tmp_path)
+    assert len(paths) == 2 and all({"unit", "teach", "view"} <= set(types) for types in asked)
+    lessons, _ = gather((pickle.loads(path.read_bytes()) for path in paths), ["unit"], 10)
+    assert lessons["unit"].teacher.tolist() == [1, 1]
+    assert record(config, {"unit": policy}, 2, tmp_path) == paths and len(asked) == 2  # non si rigiocano

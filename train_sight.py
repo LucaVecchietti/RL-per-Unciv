@@ -154,7 +154,9 @@ def record(config: dict, policies: dict[str, DecisionPolicy], count: int, folder
     missing = [seed for seed in range(start, start + count) if not (folder / f"{seed}.pkl").exists()]
     print(f"{count - len(missing)} partite già giocate, {len(missing)} da giocare", flush=True)
     if missing:
-        for n, (seed, r) in enumerate(run_games_apart(config, missing, game_player, pickle.dumps((policies, [], True)), config["decision"]["workers"]), 1):
+        asked = [kind for p in policies.values() for kind in p.encoder.recorded]  # per le unità il maestro va chiesto a parte
+        payload = pickle.dumps((policies, [], True, asked))
+        for n, (seed, r) in enumerate(run_games_apart(config, missing, game_player, payload, config["decision"]["workers"]), 1):
             partial = folder / f"{seed}.tmp"  # mai un file a metà col nome definitivo
             partial.write_bytes(pickle.dumps(r["game"], protocol=pickle.HIGHEST_PROTOCOL))
             partial.replace(folder / f"{seed}.pkl")

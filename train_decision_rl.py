@@ -302,15 +302,15 @@ def game_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], d
     Compito di un processo delle partite: gioca con le reti ricevute e restituisce le decisioni già ridotte.
 
     Args:
-        payload: pickle di (reti da addestrare per ambito, reti degli altri ambiti, partite varie?).
+        payload: pickle di (reti da addestrare per ambito, reti degli altri ambiti, partite varie?) e, se serve, altri tipi da chiedere al motore.
     """
     torch.set_num_threads(1)  # durante le partite la CPU serve alle JVM
     cfg, hyper = config["decision"], config["decision"]["rl"]
-    policies, others, varied = pickle.loads(payload)
+    policies, others, varied, *extra = pickle.loads(payload)
     others = DecisionAgent(others)
     owner = {kind: p for p in policies.values() for kind in p.encoder.types}
     views = ["view"] if any(p.sight is not None for p in policies.values()) else []
-    types = list(dict.fromkeys([*owner, *others.types, *views]))
+    types = list(dict.fromkeys([*owner, *others.types, *views, *(extra[0] if extra else [])]))
 
     def choose(decision: dict) -> int:
         policy = owner.get(decision["type"])
