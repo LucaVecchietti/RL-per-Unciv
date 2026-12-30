@@ -168,6 +168,15 @@ decision:
     validation_fraction: 0.15     # quota di PARTITE (non di decisioni) tenuta da parte
     patience: 4
     max_decisions: {unit: 500}    # decisioni usate per partita: 600 partite da 1000 non stanno in RAM
+  sight_lessons:                  # train_sight.py: la vista impara a leggere la mappa dalle scelte del maestro
+    seeds_start: 1900000          # mappe disgiunte da registrazione, RL e valutazione
+    decisions_per_game: 200       # per ambito
+    epochs: 8
+    patience: 2
+    batch_size: 256
+    learning_rate: 0.001
+    value_weight: 0.1             # bassa: gli esiti sono uno per partita, e una mappa si impara facilmente a memoria
+    validation_fraction: 0.15     # quota di PARTITE tenuta da parte
   rl:
     seeds_start: 2000000          # mappe disgiunte da valutazione e registrazione
     seeds_end: 9000000

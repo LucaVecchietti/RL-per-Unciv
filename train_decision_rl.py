@@ -69,7 +69,8 @@ def predict(policy: DecisionPolicy, inputs: tuple[torch.Tensor, ...], size: int 
 def compact(decision: dict, policy: DecisionPolicy) -> dict:
     """Solo ciò che serve all'aggiornamento: le decisioni complete di 64 partite occuperebbero oltre 1 GB."""
     state, ids, features, *look = decision.get("encoded") or policy.encode(decision)
-    return {"action": decision["action"], "encoded": (state.astype(np.float16), ids, features.astype(np.float16), *look)}
+    return {"action": decision["action"], "teacher": decision.get("teacher", -1),
+            "encoded": (state.astype(np.float16), ids, features.astype(np.float16), *look)}
 
 
 def pack(data: Any) -> bytes:
