@@ -224,6 +224,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - `IndexOutOfBoundsException` a 100009: probabile causa nel generatore di mappe di Unciv (`Region.updateTiles` lascia 99999 se una regione resta senza caselle), non nella nostra patch. Partita saltata, nessun intervento.
 - `train_sight.py` (+ `decision.sight_lessons`, 4 test, 313 verdi): la vista impara a leggere la mappa prima del RL. Gioca l'agente, il motore indica la scelta dell'AI integrata, e si addestra solo la vista: imitazione misurata sulla rete del maestro ed esito sulla rete del RL, così il gioco imparato col RL non torna indietro. Si tiene il momento migliore su partite tenute da parte.
 - Prova delle lezioni su 8 partite: per le unità la scelta del maestro mancava (-1), ora si chiede anche "teach" al motore. Per governo e città-stato la scelta del maestro è già scritta nelle opzioni: lì la vista può imparare solo dall'esito.
+- Verifica su 240 partite di `vista` (10 cicli di RL con la vista): 92 vinte e 75 eliminazioni, contro 97/77 di `nuovo` (differenza vittorie -2,1, errore 3,8), 102/61 di `piazza` (-4,2, errore 4,0) e 44/65 dell'AI integrata. Pari a `nuovo`: non adottata. Nella notte: lezioni di mappa (200 partite) -> `lettura_*`, RL fino alle 7:30 -> `studio_*`, poi verifica.
 - TODO: RL con la vista a partire dalle ultime reti, verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`). Gli ingressi della minaccia non sono stati verificati da soli.
 
 ### Motore versionato
