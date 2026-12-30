@@ -3,6 +3,9 @@ Insegna alla vista a leggere la mappa, prima del RL: python train_sight.py --age
 
 L'agente gioca, e a ogni decisione il motore dice anche cosa avrebbe scelto l'AI integrata. La vista impara ciò che,
 di quelle scelte e dell'esito, le reti senza mappa non sanno prevedere. Il resto delle reti non cambia.
+
+ATTENZIONE: così com'è peggiora le reti già migliorate dal RL (dal 40% al 3% di vittorie, 30/12/2026): la vista è regolata sulla
+rete del maestro e, montata su quella del RL, ne cambia molte scelte. Non usarla prima di aver aggiunto un vincolo su quelle scelte.
 """
 
 import argparse
