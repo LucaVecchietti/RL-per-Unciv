@@ -23,13 +23,16 @@ class Mother(nn.Module):
     Una sola rete per tutti gli ambiti. Parte da ciò che le reti che giocano hanno già capito della situazione e delle opzioni
     (`DecisionPolicy.features`) e aggiunge le decisioni già prese nel turno da tutte.
 
-    Il voto è la differenza attesa di probabilità di vittoria: contano le differenze tra opzioni, non il valore in sé.
+    Per ogni scalino di `horizons` (turni dopo la scelta) prevede quanto cambia la probabilità di vittoria; il voto è la media degli scalini,
+    ciascuno misurato sulla propria ampiezza tipica (`scale`), così quelli lontani e rumorosi non coprono gli altri.
+    Contano le differenze tra opzioni, non il valore in sé.
     """
 
-    def __init__(self, domains: Sequence[str], names: Sequence[str], width: int, hidden: int, embedding: int, dropout: float = 0.0) -> None:
+    def __init__(self, domains: Sequence[str], names: Sequence[str], width: int, hidden: int, embedding: int, dropout: float = 0.0,
+                 horizons: Sequence[int] = (30,)) -> None:
         """`names`: decisioni riconoscibili tra le precedenti, come `label`; `width`: numeri di `DecisionPolicy.features`."""
         super().__init__()
-        self.sizes = {"width": width, "hidden": hidden, "embedding": embedding, "dropout": dropout}
+        self.sizes = {"width": width, "hidden": hidden, "embedding": embedding, "dropout": dropout, "horizons": list(horizons)}
         self.domains, self.names = list(domains), list(names)
         self._index = {name: i for i, name in enumerate(names, 1)}
         self.domain = nn.Embedding(len(self.domains), embedding)
@@ -37,7 +40,8 @@ class Mother(nn.Module):
         # le reti hanno imparato ciascuna un proprio linguaggio: un ingresso per ambito, poi tutto in comune
         self.situation = nn.ModuleList(nn.Linear(width, hidden) for _ in self.domains)
         self.option = nn.ModuleList(nn.Linear(width, hidden) for _ in self.domains)
-        self.body = nn.Sequential(nn.ReLU(), nn.Dropout(dropout), nn.Linear(2 * hidden + 2 * embedding, hidden), nn.ReLU(), nn.Dropout(dropout), nn.Linear(hidden, 1))
+        self.body = nn.Sequential(nn.ReLU(), nn.Dropout(dropout), nn.Linear(2 * hidden + 2 * embedding, hidden), nn.ReLU(), nn.Dropout(dropout), nn.Linear(hidden, len(horizons)))
+        self.register_buffer("scale", torch.ones(len(horizons)))
 
     @staticmethod
     def label(kind: str, option: str) -> str:
@@ -51,12 +55,16 @@ class Mother(nn.Module):
 
     def forward(self, question: Question) -> torch.Tensor:
         """Voto di ogni opzione."""
+        return self.foresee(question).mean(-1)
+
+    def foresee(self, question: Question) -> torch.Tensor:
+        """(n, opzioni, scalini): previsione a ogni scalino, in ampiezze tipiche; per `scale` diventa in centesimi di probabilità."""
         number = int(question.domain[0])
         width = question.options.shape[1]
         known = (question.recent > 0).unsqueeze(-1)
         recent = (self.recent(question.recent) * known).sum(1) / known.sum(1).clamp(min=1)
         shared = torch.cat([self.situation[number](question.situation), self.domain(question.domain), recent], dim=1)
-        return self.body(torch.cat([shared.unsqueeze(1).expand(-1, width, -1), self.option[number](question.options)], dim=-1)).squeeze(-1)
+        return self.body(torch.cat([shared.unsqueeze(1).expand(-1, width, -1), self.option[number](question.options)], dim=-1))
 
     @torch.no_grad()
     def ask(self, policy: DecisionPolicy, encoded: Sequence[Encoded], recent: torch.Tensor) -> Question:

@@ -182,12 +182,14 @@ decision:
     save_turns: 10                # turni tra un salvataggio e l'altro
     turns_per_game: 12            # salvataggi da cui partire, estratti a caso
     trials_per_turn: 12           # decisioni cambiate da ciascuno, ambiti a rotazione
-    horizons: [10, 30]            # turni Quick dopo i quali si misura la situazione
+    horizons: [5, 10, 20, 30, 40, 80] # scalini: turni Quick dopo i quali si misura la situazione
+    long_share: 0.25              # quota di salvataggi seguiti fino all'ultimo scalino; gli altri si fermano al penultimo, che costa la metà
     window: 4                     # la misura è la media su questi ultimi turni
     plausible: 0.5                # quota di alternative estratte secondo la rete; le altre a caso
     recent: 16                    # decisioni precedenti dello stesso turno conservate con ogni confronto
   mother:                         # train_mother.py: la rete che vota ogni opzione di ogni decisione
-    horizon: 30                   # tra quelli di `trials.horizons`
+    horizons: [5, 10, 20, 30, 40, 80] # scalini da imparare insieme, tra quelli di `trials.horizons`; quelli non misurati si saltano
+    members: 5                    # reti addestrate con semi diversi: il voto è la loro media
     hidden: 128
     embedding: 16                 # per ogni ambito e per ogni decisione precedente
     epochs: 60

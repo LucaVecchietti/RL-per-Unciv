@@ -13,7 +13,6 @@ from typing import NamedTuple, Optional, Sequence
 import numpy as np
 import torch
 import yaml
-from torch.nn import functional as F
 
 from src.agents.decision_policy import DecisionPolicy
 from src.agents.mother import Mother, Question
@@ -27,7 +26,7 @@ class Trials(NamedTuple):
     situation: torch.Tensor
     options: torch.Tensor    # (n, 2, caratteristiche): quella presa dalla rete, poi l'alternativa
     recent: torch.Tensor
-    gain: torch.Tensor       # vittoria stimata con l'alternativa meno quella con la scelta della rete
+    gain: torch.Tensor       # (n, scalini), o (n,) se è uno solo: vittoria stimata con l'alternativa meno quella con la scelta della rete; NaN = non misurata
     lesson: torch.Tensor     # come `gain`, ma rispetto alla media delle copie dello stesso punto: meno caso, si usa per imparare (vedi `lessons`)
     preference: torch.Tensor # quanto la rete preferiva l'alternativa (negativo)
     game: torch.Tensor
@@ -58,36 +57,52 @@ def lessons(gains: Sequence[float]) -> list[float]:
     return [g - (total - g) / len(gains) for g in gains]
 
 
+def staircase(points: Sequence[Sequence[float]]) -> list[list[float]]:
+    """`lessons` scalino per scalino; i valori NaN (scalino non misurato) restano NaN e non contano per gli altri."""
+    result = [[float("nan")] * len(row) for row in points]
+    for column in range(len(points[0])):
+        known = [i for i, row in enumerate(points) if not np.isnan(row[column])]
+        for i, lesson in zip(known, lessons([points[i][column] for i in known])):
+            result[i][column] = lesson
+    return result
+
+
 @torch.no_grad()
-def prepare(mother: Mother, policies: dict[str, DecisionPolicy], paths: Sequence[Path], horizon: int, length: int) -> Trials:
+def prepare(mother: Mother, policies: dict[str, DecisionPolicy], paths: Sequence[Path], horizons: Sequence[int], length: int) -> Trials:
     """Legge i file dei confronti, uno per partita."""
     parts: list[Trials] = []
     for number, path in enumerate(paths):
         packed, views, *_ = pickle.loads(path.read_bytes())
-        points: dict[int, list[tuple[dict, float]]] = {}
+        points: dict[int, list[tuple[dict, list[float]]]] = {}
         for trial in unpack(packed):
-            value = gain(trial["baseline"][horizon], trial["changed"][horizon])
-            if value is not None:
-                points.setdefault(id(trial["baseline"]), []).append((trial, value))  # stesso punto = stesso riferimento
-        rows = [(*pair, lesson) for point in points.values() for pair, lesson in zip(point, lessons([value for _, value in point]))]
-        for trial, value, lesson in rows:
+            steps = [gain(trial["baseline"][h], trial["changed"][h]) if h in trial["baseline"] and h in trial["changed"] else None for h in horizons]
+            if any(value is not None for value in steps):
+                values = [float("nan") if value is None else value for value in steps]
+                points.setdefault(id(trial["baseline"]), []).append((trial, values))  # stesso punto = stesso riferimento
+        rows = [(*pair, lesson) for point in points.values() for pair, lesson in zip(point, staircase([values for _, values in point]))]
+        for trial, values, lesson in rows:
             policy = policies[trial["domain"]]
             encoded = restore(trial["encoded"], views)
             question = mother.ask(policy, [encoded], mother.remember(trial["recent"], length)[None])
             pair = torch.tensor([trial["action"], trial["other"]])
             scores = policy.scorer[2](question.options[0, pair])[:, 0]
             parts.append(Trials(question.domain, question.situation, question.options[:, pair], question.recent,
-                                torch.tensor([value]), torch.tensor([lesson]), (scores[1] - scores[0])[None], torch.tensor([number])))
+                                torch.tensor([values]), torch.tensor([lesson]), (scores[1] - scores[0])[None], torch.tensor([number])))
     return Trials(*(torch.cat(column).float() if column[0].is_floating_point() else torch.cat(column) for column in zip(*parts)))
 
 
 def votes(mother: Mother, trials: Trials, index: torch.Tensor) -> torch.Tensor:
     """Voto dell'alternativa meno quello della scelta della rete."""
-    result = torch.zeros(len(index))
+    return foresee(mother, trials, index).mean(1)
+
+
+def foresee(mother: Mother, trials: Trials, index: torch.Tensor) -> torch.Tensor:
+    """(n, scalini): come `votes`, ma scalino per scalino."""
+    result = torch.zeros(len(index), len(mother.scale))
     for number in trials.domain[index].unique():
         where = (trials.domain[index] == number).nonzero()[:, 0]
         rows = index[where]
-        scores = mother(Question(trials.domain[rows], trials.situation[rows], trials.options[rows], trials.recent[rows]))
+        scores = mother.foresee(Question(trials.domain[rows], trials.situation[rows], trials.options[rows], trials.recent[rows]))
         result = result.index_put((where,), scores[:, 1] - scores[:, 0])
     return result
 
@@ -100,20 +115,30 @@ def fit(mother: Mother, trials: Trials, train: torch.Tensor, valid: Optional[tor
         Epoche del momento migliore (0 = era meglio non votare affatto).
     """
     # il voto è in centesimi di probabilità: su scala uno la perdita sarebbe quasi nulla
-    target = trials.lesson.clamp(-hyper["limit"], hyper["limit"]) * 100
+    target = trials.lesson.reshape(len(trials.lesson), -1).clamp(-hyper["limit"], hyper["limit"]) * 100
+    known = ~target.isnan()
+    target = target.nan_to_num(0.0)
+    # ogni scalino pesa uguale: senza dividere per l'ampiezza tipica, i più lontani deciderebbero da soli
+    spread = ((target[train] ** 2).sum(0) / known[train].sum(0).clamp(min=1)).sqrt()
+    mother.scale.copy_(torch.where(spread > 0, spread, torch.ones_like(spread)))
+    target = target / mother.scale
+
+    def error(guess: torch.Tensor, index: torch.Tensor) -> torch.Tensor:
+        return (((guess - target[index]) ** 2) * known[index]).sum() / known[index].sum().clamp(min=1)
+
     optimizer = torch.optim.AdamW(mother.parameters(), lr=hyper["learning_rate"], weight_decay=hyper["weight_decay"])
 
     @torch.no_grad()
     def loss() -> float:
         mother.eval()
-        return F.mse_loss(votes(mother, trials, valid), target[valid]).item()
+        return error(foresee(mother, trials, valid), valid).item()
 
-    best, chosen, state = float((target[valid] ** 2).mean()) if valid is not None else 0.0, 0, {k: v.clone() for k, v in mother.state_dict().items()}
+    best, chosen, state = float(error(torch.zeros_like(target[valid]), valid)) if valid is not None else 0.0, 0, {k: v.clone() for k, v in mother.state_dict().items()}
     for epoch in range(1, (epochs if epochs is not None else hyper["epochs"]) + 1):
         mother.train()
         for batch in train[torch.randperm(len(train))].split(hyper["batch_size"]):
             optimizer.zero_grad()
-            F.mse_loss(votes(mother, trials, batch), target[batch]).backward()
+            error(foresee(mother, trials, batch), batch).backward()
             optimizer.step()
         if valid is None:
             continue
@@ -153,7 +178,7 @@ def report(name: str, vote: np.ndarray, preference: np.ndarray, real: np.ndarray
 
 
 def main(arguments: Optional[Sequence[str]] = None) -> None:
-    """Verifica su partite tenute da parte, poi rete finale in `<save_dir>/mother_<out>.pt`."""
+    """Verifica su partite tenute da parte, poi reti finali in `<save_dir>/mother_<out>_<numero>.pt`."""
     parser = argparse.ArgumentParser(description="Addestra la rete madre")
     parser.add_argument("--config", default="config/default_config.yaml")
     parser.add_argument("--agent", required=True, help="le stesse reti che hanno giocato i confronti")
@@ -168,33 +193,42 @@ def main(arguments: Optional[Sequence[str]] = None) -> None:
     width = next(iter(policies.values())).sizes["hidden"]
 
     def fresh() -> Mother:
-        return Mother(list(policies), names, width, hyper["hidden"], hyper["embedding"], hyper["dropout"])
+        return Mother(list(policies), names, width, hyper["hidden"], hyper["embedding"], hyper["dropout"], hyper["horizons"])
 
     paths = sorted((Path(cfg["data_dir"]) / f"trials_{args.trials}").glob("*.pkl"))
     if len(paths) < hyper["folds"]:
         raise SystemExit(f"servono almeno {hyper['folds']} partite, ce ne sono {len(paths)}")
-    trials = prepare(fresh(), policies, paths, hyper["horizon"], cfg["trials"]["recent"])
+    trials = prepare(fresh(), policies, paths, hyper["horizons"], cfg["trials"]["recent"])
     print(f"{len(trials.gain)} confronti da {len(paths)} partite", flush=True)
-    torch.manual_seed(0)
-    group = torch.randperm(len(paths))[trials.game] % hyper["folds"]
     vote, epochs = torch.zeros(len(trials.gain)), []
-    for fold in range(hyper["folds"]):
-        # si ferma guardando un altro gruppo ancora, così quello della misura resta davvero mai visto
-        held, stop = group == fold, group == (fold + 1) % hyper["folds"]
-        mother = fresh()
-        epochs.append(fit(mother, trials, (~held & ~stop).nonzero()[:, 0], stop.nonzero()[:, 0], hyper))
-        with torch.no_grad():
-            vote[held] = votes(mother, trials, held.nonzero()[:, 0])
+    for member in range(hyper["members"]):
+        torch.manual_seed(member)
+        group = torch.randperm(len(paths))[trials.game] % hyper["folds"]
+        for fold in range(hyper["folds"]):
+            # si ferma guardando un altro gruppo ancora, così quello della misura resta davvero mai visto
+            held, stop = group == fold, group == (fold + 1) % hyper["folds"]
+            mother = fresh()
+            epochs.append(fit(mother, trials, (~held & ~stop).nonzero()[:, 0], stop.nonzero()[:, 0], hyper))
+            with torch.no_grad():
+                vote[held] += votes(mother, trials, held.nonzero()[:, 0]) / hyper["members"]
     print("epoche:", epochs, flush=True)
-    columns = [c.numpy() for c in (vote, trials.preference, trials.gain, trials.game)]
-    report("tutti", *columns)
-    for number, domain in enumerate(policies):
-        where = (trials.domain == number).numpy()
-        if where.any():
-            report(domain, *(c[where] for c in columns))
-    final = fresh()
-    fit(final, trials, torch.arange(len(trials.gain)), None, hyper, max(1, round(float(np.median(epochs)))))
-    final.save(Path(cfg["save_dir"]) / f"mother_{args.out}.pt")
+    for column, horizon in enumerate(hyper["horizons"]):
+        real = trials.gain[:, column]
+        known = ~real.isnan()
+        if not known.any():
+            continue
+        print(f"--- giudicato dopo {horizon} turni", flush=True)
+        columns = [c[known].numpy() for c in (vote, trials.preference, real, trials.game)]
+        report("tutti", *columns)
+        for number, domain in enumerate(policies):
+            where = (trials.domain[known] == number).numpy()
+            if where.any():
+                report(domain, *(c[where] for c in columns))
+    for member in range(hyper["members"]):
+        torch.manual_seed(member)
+        final = fresh()
+        fit(final, trials, torch.arange(len(trials.gain)), None, hyper, max(1, round(float(np.median(epochs)))))
+        final.save(Path(cfg["save_dir"]) / f"mother_{args.out}_{member}.pt")
 
 
 if __name__ == "__main__":

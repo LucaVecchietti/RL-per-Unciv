@@ -7,7 +7,7 @@ import torch
 from src.agents.decision_policy import CityEncoder, CivEncoder, DecisionPolicy, collate
 from src.agents.mother import Mother, Question
 from tests.test_decisions import VOCABULARY, make_build, make_decision
-from train_mother import Trials, fit, followed, gain, lessons, votes
+from train_mother import Trials, correlation, fit, foresee, followed, gain, lessons, staircase, votes
 
 HYPER = {"epochs": 40, "patience": 40, "batch_size": 64, "learning_rate": 0.005, "weight_decay": 0.0, "limit": 0.2}
 
@@ -79,3 +79,28 @@ def test_mother_does_not_pretend_to_know_when_choices_do_not_matter():
 def test_followed_counts_only_the_strongest_votes():
     vote, real = np.array([3.0, 2.0, -1.0, -2.0]), np.array([0.1, 0.3, -0.5, -0.5])
     assert followed(vote, real, np.array([0, 1, 2, 3]), 0.5)[0] == pytest.approx(0.2)
+
+
+def test_each_step_ahead_learns_from_the_trials_that_reached_it():
+    nan = float("nan")
+    result = np.array(staircase([[0.2, nan], [0.0, 0.3], [0.0, nan]]))
+    assert result[:, 0] == pytest.approx(lessons([0.2, 0.0, 0.0])) and result[1, 1] == pytest.approx(0.3)
+    assert np.isnan(result[[0, 2], 1]).all()
+
+
+def test_mother_learns_several_steps_with_missing_measures(tmp_path):
+    torch.manual_seed(0)
+    trials = make_trials(1200, 1.0)
+    far = 4 * trials.gain
+    far[::2] = float("nan")
+    both = torch.stack([trials.gain, far], 1)
+    trials = trials._replace(gain=both, lesson=both)
+    mother = Mother(["civ", "city"], [], 6, 16, 4, horizons=(10, 80))
+    assert fit(mother, trials, torch.arange(800), torch.arange(800, 1000), HYPER) > 0
+    assert mother.scale[1] > 2 * mother.scale[0]
+    unseen = torch.arange(1000, 1200)
+    steps = foresee(mother, trials, unseen).detach()
+    assert steps.shape == (200, 2) and torch.allclose(steps.mean(1), votes(mother, trials, unseen))
+    assert all(correlation(steps[:, i].numpy(), trials.gain[unseen, 0].numpy()) > 0.6 for i in range(2))
+    mother.save(tmp_path / "mother.pt")
+    assert torch.equal(Mother.load(tmp_path / "mother.pt").scale, mother.scale)

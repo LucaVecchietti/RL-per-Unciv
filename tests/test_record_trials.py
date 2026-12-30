@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from record_trials import Step, Watcher, alternative, pick
+from record_trials import Step, Watcher, alternative, pick, reach
 
 DOMAINS = {"tech": "civ", "unit": "unit"}
 
@@ -55,3 +55,11 @@ def test_watcher_uses_the_outcome_of_games_already_over():
     assert not found[10]["ended"] and found[30] == {"ended": True, "won": False, "winner": "Rome", "victory": "", "turn": 115}
     assert watcher.measure(100, [10, 30], 4, {"winner": "", "me": [5], "won": False}) is None
     assert watcher.measure(100, [30], 4, {"winner": "", "me": [0], "won": False})[30]["ended"]
+
+
+def test_only_a_share_of_the_starts_reaches_the_farthest_step():
+    rng = np.random.default_rng(0)
+    long = [reach([80, 5, 40], 0.25, rng) for _ in range(400)]
+    assert all(steps in ([5, 40], [5, 40, 80]) for steps in long)
+    assert 60 < sum(80 in steps for steps in long) < 140
+    assert reach([30], 0.0, rng) == [30]

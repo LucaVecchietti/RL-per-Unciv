@@ -106,6 +106,12 @@ def alternative(step: Step, share: float, rng: np.random.Generator) -> int:
     return int(rng.choice(others))
 
 
+def reach(horizons: Sequence[int], share: float, rng: np.random.Generator) -> list[int]:
+    """Scalini da misurare partendo da un salvataggio: tutti con probabilità `share`, altrimenti tutti tranne il più lontano."""
+    steps = sorted(horizons)
+    return steps if len(steps) == 1 or rng.random() < share else steps[:-1]
+
+
 def trial_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], dict]:
     """Compito di un processo: gioca una partita, ne salva dei turni e vi fa i confronti. `payload`: pickle delle reti."""
     torch.set_num_threads(1)
@@ -133,7 +139,8 @@ def trial_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], 
         game.resume(path, turn + 1, types, answer, note)
         return steps
 
-    def follow(game: DecisionGame, path: Path, until: int, start: int, steps: Sequence[Step], position: int, action: int) -> Optional[dict]:
+    def follow(game: DecisionGame, path: Path, until: int, start: int, steps: Sequence[Step], position: int, action: int,
+               horizons: Sequence[int]) -> Optional[dict]:
         """Rifà le scelte di `steps` fino a `position`, lì prende `action`, poi continua con le reti."""
         watcher, seen = Watcher(domain_of), 0
 
@@ -149,7 +156,7 @@ def trial_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], 
             return chosen
 
         _, result = game.resume(path, until, types, choose, lambda _: None)
-        return watcher.measure(start, hyper["horizons"], hyper["window"], result)
+        return watcher.measure(start, horizons, hyper["window"], result)
 
     def task(game: DecisionGame, seed: int) -> dict:
         rng = np.random.default_rng(seed)
@@ -171,13 +178,14 @@ def trial_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], 
             turns = [t for t in saved if t < final["turn"]]
             for turn in sorted(rng.choice(turns, min(hyper["turns_per_game"], len(turns)), replace=False).tolist()):
                 path = saved[turn]
+                horizons = reach(hyper["horizons"], hyper["long_share"], rng)
                 try:
                     steps = reference_turn(game, path, turn)
                     if not steps:
                         continue
                     start = steps[0].turn
-                    until = turn + int(np.ceil((max(hyper["horizons"]) + 1) * turn / max(start, 1)))
-                    baseline = follow(game, path, until, start, steps, 0, steps[0].action)
+                    until = turn + int(np.ceil((max(horizons) + 1) * turn / max(start, 1)))
+                    baseline = follow(game, path, until, start, steps, 0, steps[0].action, horizons)
                 except (EngineError, Diverged):
                     game.close()
                     skipped += 1
@@ -189,7 +197,7 @@ def trial_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], 
                     step = steps[position]
                     other = alternative(step, hyper["plausible"], rng)
                     try:
-                        changed = follow(game, path, until, start, steps, position, other)
+                        changed = follow(game, path, until, start, steps, position, other, horizons)
                     except (EngineError, Diverged):  # la JVM è rimasta in attesa di una risposta: va chiusa
                         game.close()
                         changed = None

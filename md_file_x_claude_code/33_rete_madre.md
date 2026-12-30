@@ -37,3 +37,15 @@ Misurato la sera del 30/12: circa 10 partite l'ora con 5 processi, cioè 1.400 c
 
 **Conferma, regola fissata prima di vedere i dati nuovi:** voto misto, media di 5 reti, giudicato a 30 turni solo sulle partite raccolte dopo queste.
 Passa se il guadagno nel 10% più spinto supera il doppio del suo errore. Solo allora si scrive il veto; altrimenti si raccoglie ancora o si cambia metro.
+
+## Scalini (richiesta dell'utente, 30/12)
+La madre prevede l'effetto di ogni scelta dopo 5, 10, 20, 30, 40 e 80 turni e il voto è la media degli scalini, ciascuno sulla propria ampiezza tipica.
+- Il 30 resta per poter usare anche le 45 partite già raccolte con i soli 10 e 30.
+- Solo un quarto dei salvataggi arriva a 80 turni: costa il doppio degli altri e il rumore cresce con la distanza.
+- La conferma fissata sopra (misto 10 e 30) si fa comunque sulle partite nuove; il voto a scalini si giudica a parte.
+
+## Coordinare, non solo correggere (richiesta dell'utente, 30/12)
+Ogni rete gioca il proprio pezzo in modo standard: è la base. La madre deve far lavorare insieme gli ingranaggi.
+Il voto da solo non basta: corregge una scelta alla volta, dopo che è stata presa. Oggi la madre vede le ultime 16 decisioni del turno, non un piano.
+Il **piano comune** (punto 5) diventa quindi parte del lavoro e non un'aggiunta: la madre sceglie un indirizzo per alcuni turni (per esempio espansione, scienza, cultura, guerra a un rivale, difesa) e le 8 reti lo ricevono come ingresso.
+Si misura come i voti: stesso salvataggio, piani diversi tenuti fino a 40-80 turni. Un piano muove molte scelte insieme, quindi il suo effetto dovrebbe emergere dal rumore più di quello di una scelta singola: ipotesi da verificare.
