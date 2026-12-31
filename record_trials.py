@@ -7,11 +7,11 @@ cambiando una sola decisione. Dallo stesso file il motore ripete quasi sempre la
 
 import argparse
 import pickle
-import tempfile
+import shutil
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Callable, NamedTuple, Optional, Sequence
+from typing import Callable, NamedTuple, Optional, Sequence, TypeVar
 
 import numpy as np
 import torch
@@ -23,6 +23,8 @@ from src.envs.decision_game import DecisionGame, EngineError
 from src.utils.game_pool import run_games_apart
 from src.utils.scenarios import make_scenario, varied_settings
 from train_decision_rl import compact, pack
+
+T = TypeVar("T")
 
 
 class Step(NamedTuple):
@@ -112,11 +114,27 @@ def reach(horizons: Sequence[int], share: float, rng: np.random.Generator) -> li
     return steps if len(steps) == 1 or rng.random() < share else steps[:-1]
 
 
+def write(path: Path, value: object) -> None:
+    """Scrive `value` in `path` senza lasciare mai un file a metà col nome definitivo."""
+    partial = path.with_name(path.name + ".tmp")
+    partial.write_bytes(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL))
+    partial.replace(path)
+
+
+def kept(path: Path, make: Callable[[], T]) -> T:
+    """Il risultato già scritto in `path`, altrimenti quello di `make`, che viene scritto: una raccolta interrotta riprende da lì."""
+    if path.exists():
+        return pickle.loads(path.read_bytes())
+    value = make()
+    write(path, value)
+    return value
+
+
 def trial_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], dict]:
-    """Compito di un processo: gioca una partita, ne salva dei turni e vi fa i confronti. `payload`: pickle delle reti."""
+    """Compito di un processo: gioca una partita, ne salva dei turni e vi fa i confronti. `payload`: pickle di (reti, cartella dei risultati)."""
     torch.set_num_threads(1)
     cfg, hyper = config["decision"], config["decision"]["trials"]
-    policies: list[DecisionPolicy] = pickle.loads(payload)
+    policies, folder = pickle.loads(payload)
     owner = {kind: policy for policy in policies for kind in policy.encoder.types}
     domain_of = {kind: policy.encoder.domain for kind, policy in owner.items()}
     types = [*owner, *(["view"] if any(p.sight is not None for p in policies) else [])]
@@ -158,55 +176,70 @@ def trial_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], 
         _, result = game.resume(path, until, types, choose, lambda _: None)
         return watcher.measure(start, horizons, hyper["window"], result)
 
-    def task(game: DecisionGame, seed: int) -> dict:
-        rng = np.random.default_rng(seed)
-        torch.manual_seed(seed)
-        scenario = make_scenario(varied_settings(cfg), seed)
+    def compare(game: DecisionGame, path: Path, turn: int, rng: np.random.Generator) -> tuple[list[dict], int]:
+        """Confronti che partono da un salvataggio, e quanti ne sono saltati."""
         trials: list[dict] = []
-        begun = time.time()
         skipped = 0
-        with tempfile.TemporaryDirectory(prefix="confronti_") as folder:
+        horizons = reach(hyper["horizons"], hyper["long_share"], rng)
+        try:
+            steps = reference_turn(game, path, turn)
+            if not steps:
+                return [], 0
+            start = steps[0].turn
+            until = turn + int(np.ceil((max(horizons) + 1) * turn / max(start, 1)))
+            baseline = follow(game, path, until, start, steps, 0, steps[0].action, horizons)
+        except (EngineError, Diverged):
+            game.close()
+            return [], 1
+        if baseline is None:
+            return [], 1
+        for position in pick(steps, domain_of, hyper["trials_per_turn"], rng):
+            step = steps[position]
+            other = alternative(step, hyper["plausible"], rng)
+            try:
+                changed = follow(game, path, until, start, steps, position, other, horizons)
+            except (EngineError, Diverged):  # la JVM è rimasta in attesa di una risposta: va chiusa
+                game.close()
+                changed = None
+            if changed is None:
+                skipped += 1
+                continue
+            before = [(s.kind, s.options[s.action]) for s in steps[max(0, position - hyper["recent"]):position]]
+            trials.append({"domain": domain_of[step.kind], "type": step.kind, "turn": start, "options": step.options, "action": step.action,
+                           "other": other, "encoded": step.row["encoded"], "recent": before, "baseline": baseline, "changed": changed})
+        return trials, skipped
+
+    def task(game: DecisionGame, seed: int) -> dict:
+        torch.manual_seed(seed)
+        begun = time.time()
+        parts = folder / f"{seed}.parts"
+        parts.mkdir(parents=True, exist_ok=True)
+
+        def begin() -> tuple[dict, list[int]]:
+            """Gioca la partita e sceglie i salvataggi da cui partire."""
             saved: dict[int, Path] = {}
 
             def save(turn: int) -> Path:
-                saved[turn] = Path(folder) / f"{turn}.sav"
+                saved[turn] = parts / f"{turn}.sav"
                 return saved[turn]
 
-            _, final = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"], types,
-                                 lambda d: owner[d["type"]].choose(d, sample=True), None, 0, scenario, lambda _: None, save, hyper["save_turns"])
-            played = time.time()
+            _, final = game.play(cfg["difficulty"], seed, cfg["opponent"], cfg["max_turns"], types, lambda d: owner[d["type"]].choose(d, sample=True),
+                                 None, 0, make_scenario(varied_settings(cfg), seed), lambda _: None, save, hyper["save_turns"])
             turns = [t for t in saved if t < final["turn"]]
-            for turn in sorted(rng.choice(turns, min(hyper["turns_per_game"], len(turns)), replace=False).tolist()):
-                path = saved[turn]
-                horizons = reach(hyper["horizons"], hyper["long_share"], rng)
-                try:
-                    steps = reference_turn(game, path, turn)
-                    if not steps:
-                        continue
-                    start = steps[0].turn
-                    until = turn + int(np.ceil((max(horizons) + 1) * turn / max(start, 1)))
-                    baseline = follow(game, path, until, start, steps, 0, steps[0].action, horizons)
-                except (EngineError, Diverged):
-                    game.close()
-                    skipped += 1
-                    continue
-                if baseline is None:
-                    skipped += 1
-                    continue
-                for position in pick(steps, domain_of, hyper["trials_per_turn"], rng):
-                    step = steps[position]
-                    other = alternative(step, hyper["plausible"], rng)
-                    try:
-                        changed = follow(game, path, until, start, steps, position, other, horizons)
-                    except (EngineError, Diverged):  # la JVM è rimasta in attesa di una risposta: va chiusa
-                        game.close()
-                        changed = None
-                    if changed is None:
-                        skipped += 1
-                        continue
-                    before = [(s.kind, s.options[s.action]) for s in steps[max(0, position - hyper["recent"]):position]]
-                    trials.append({"domain": domain_of[step.kind], "type": step.kind, "turn": start, "options": step.options, "action": step.action,
-                                   "other": other, "encoded": step.row["encoded"], "recent": before, "baseline": baseline, "changed": changed})
+            chosen = sorted(np.random.default_rng(seed).choice(turns, min(hyper["turns_per_game"], len(turns)), replace=False).tolist())
+            for turn in set(saved) - set(chosen):
+                saved[turn].unlink(missing_ok=True)
+            return final, chosen
+
+        final, chosen = kept(parts / "partita.pkl", begin)
+        played = time.time()
+        trials: list[dict] = []
+        skipped = 0
+        for turn in chosen:
+            # un caso diverso per ogni salvataggio, uguale anche se la raccolta riprende da qui
+            made, lost = kept(parts / f"{turn}.pkl", lambda: compare(game, parts / f"{turn}.sav", turn, np.random.default_rng([seed, turn])))
+            trials += made
+            skipped += lost
         views: list = []
         return {"game": (pack(detach_views(trials, views)), views, final, skipped), "made": len(trials), "seconds": (round(played - begun), round(time.time() - played))}
 
@@ -214,16 +247,15 @@ def trial_player(config: dict, payload: bytes) -> Callable[[DecisionGame, int], 
 
 
 def record(config: dict, policies: list[DecisionPolicy], count: int, folder: Path) -> None:
-    """Fa i confronti delle partite che mancano, un file per partita in `folder`; interrotta e rilanciata, riprende."""
+    """Fa i confronti delle partite che mancano, un file per partita in `folder`; interrotta e rilanciata, riprende anche le partite a metà (`<seme>.parts`)."""
     folder.mkdir(parents=True, exist_ok=True)
     start = config["decision"]["trials"]["seeds_start"]
     missing = [seed for seed in range(start, start + count) if not (folder / f"{seed}.pkl").exists()]
     print(f"{count - len(missing)} partite già fatte, {len(missing)} da fare", flush=True)
     if missing:
-        for n, (seed, r) in enumerate(run_games_apart(config, missing, trial_player, pickle.dumps(policies), config["decision"]["workers"]), 1):
-            partial = folder / f"{seed}.tmp"  # mai un file a metà col nome definitivo
-            partial.write_bytes(pickle.dumps(r["game"], protocol=pickle.HIGHEST_PROTOCOL))
-            partial.replace(folder / f"{seed}.pkl")
+        for n, (seed, r) in enumerate(run_games_apart(config, missing, trial_player, pickle.dumps((policies, folder.resolve())), config["decision"]["workers"]), 1):
+            write(folder / f"{seed}.pkl", r["game"])
+            shutil.rmtree(folder / f"{seed}.parts", ignore_errors=True)
             print(f"{n}/{len(missing)} partita {seed}: {r['made']} confronti, {r['game'][3]} saltati; secondi (partita, confronti) {r['seconds']}", flush=True)
 
 

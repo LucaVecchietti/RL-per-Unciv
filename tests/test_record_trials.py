@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from record_trials import Step, Watcher, alternative, pick, reach
+from record_trials import Step, Watcher, alternative, kept, pick, reach
 
 DOMAINS = {"tech": "civ", "unit": "unit"}
 
@@ -63,3 +63,20 @@ def test_only_a_share_of_the_starts_reaches_the_farthest_step():
     assert all(steps in ([5, 40], [5, 40, 80]) for steps in long)
     assert 60 < sum(80 in steps for steps in long) < 140
     assert reach([30], 0.0, rng) == [30]
+
+
+def test_work_already_done_is_not_repeated(tmp_path):
+    calls = []
+
+    def make():
+        calls.append(1)
+        return {"confronti": 3}
+
+    assert kept(tmp_path / "30.pkl", make) == kept(tmp_path / "30.pkl", make) == {"confronti": 3}
+    assert len(calls) == 1 and [p.name for p in tmp_path.iterdir()] == ["30.pkl"]
+
+
+def test_interrupted_work_leaves_nothing_behind(tmp_path):
+    with pytest.raises(KeyboardInterrupt):
+        kept(tmp_path / "30.pkl", lambda: (_ for _ in ()).throw(KeyboardInterrupt))
+    assert not list(tmp_path.iterdir())

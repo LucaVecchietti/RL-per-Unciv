@@ -233,6 +233,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Limite noto: a 30 turni il giudizio è la vittoria stimata dalle reti stesse, non l'esito. La prova che conta restano le 240 partite.
 - **Prima misura della rete madre** (40 partite, 5.599 confronti): imparando a 30 turni il voto è al livello del caso; a 10 turni c'è un segnale debole (accordo +0,092 ± 0,017), che a 30 si riduce a +0,041 ± 0,012. Veto non scritto: serve la conferma su partite nuove, con la regola fissata in `33_rete_madre.md`. Ritmo reale: 10 partite l'ora.
 - **Rete madre a scalini**: raccolta e rete guardano a 5, 10, 20, 30, 40 e 80 turni (un quarto dei salvataggi arriva a 80); voto = media degli scalini e di 5 reti. Le partite già raccolte restano usabili.
+- `record_trials.py` riprende anche le partite a metà (`<seme>.parts`, un pezzo per salvataggio, cancellati a partita finita): i cambi di carico del PC buttavano fino a 7 partite alla volta, soprattutto le più lunghe.
 - TODO: piano comune della madre per coordinare le 8 reti (`33_rete_madre.md`), misurato con lo stesso metodo dei confronti.
 - TODO: RL con la vista a partire dalle ultime reti, verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`). Gli ingressi della minaccia non sono stati verificati da soli.
 
