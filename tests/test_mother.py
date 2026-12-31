@@ -7,13 +7,9 @@ import torch
 from src.agents.decision_policy import CityEncoder, CivEncoder, DecisionPolicy, collate
 from src.agents.mother import Mother, Question
 from tests.test_decisions import VOCABULARY, make_build, make_decision
-from train_mother import Trials, correlation, fit, foresee, followed, gain, lessons, staircase, votes
+from train_mother import Trials, correlation, fit, foresee, followed, lessons, staircase, votes
 
 HYPER = {"epochs": 40, "patience": 40, "batch_size": 64, "learning_rate": 0.005, "weight_decay": 0.0, "limit": 0.2}
-
-
-def state(value, **others):
-    return {"ended": False, "values": {"civ": value, **others}}
 
 
 def test_features_lead_to_the_same_answers():
@@ -25,6 +21,7 @@ def test_features_lead_to_the_same_answers():
 
 
 def test_mother_votes_every_option_of_every_network(tmp_path):
+    torch.manual_seed(0)  # una rete così piccola, a caso, nasce spenta nell'8% dei casi
     policies = [DecisionPolicy(kind(VOCABULARY), 16, 4) for kind in (CivEncoder, CityEncoder)]
     mother = Mother(["civ", "city"], ["tech:Mining"], 16, 8, 4).eval()
     recent = mother.remember([("tech", "Boh"), ("tech", "Mining")], 3)
@@ -35,13 +32,6 @@ def test_mother_votes_every_option_of_every_network(tmp_path):
     mother.save(tmp_path / "mother.pt")
     assert torch.equal(Mother.load(tmp_path / "mother.pt")(questions[1]), scores[1])
     assert not torch.equal(mother(questions[0]._replace(recent=torch.zeros(1, 3, dtype=torch.long))), scores[0])
-
-
-def test_gain_compares_the_same_estimates_or_the_outcome():
-    assert gain(state(0.4, city=0.9), state(0.5)) == pytest.approx(0.1)
-    assert gain(state(0.4), {"ended": True, "won": True}) == pytest.approx(0.6)
-    assert gain({"ended": True, "won": True}, {"ended": True, "won": True}) == 0
-    assert gain(state(0.4), {"ended": False, "values": {"city": 0.5}}) is None
 
 
 def test_a_lucky_reference_does_not_condemn_every_alternative():

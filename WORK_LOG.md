@@ -235,6 +235,10 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **Rete madre a scalini**: raccolta e rete guardano a 5, 10, 20, 30, 40 e 80 turni (un quarto dei salvataggi arriva a 80); voto = media degli scalini e di 5 reti. Le partite già raccolte restano usabili.
 - `record_trials.py` riprende anche le partite a metà (`<seme>.parts`, un pezzo per salvataggio, cancellati a partita finita): i cambi di carico del PC buttavano fino a 7 partite alla volta, soprattutto le più lunghe.
 - **Conferma della rete madre su 83 partite nuove: non passata** (+0,34 ± 0,29 centesimi nel 10% più spinto). Il voto è però sopra il caso e cresce con i dati (accordo a 10 turni da +0,084 a +0,133). Veto non scritto; prossima conferma a 300 partite, regola in `33_rete_madre.md`.
+- **Prova della politica Onore, consigliata dalla madre: 15 vittorie su 240 contro 95.** La vittoria stimata dalle reti sale con Onore anche a situazione identica: come metro dei confronti inganna.
+- Nuovo `src/agents/judge.py` (+ `tests/test_judge.py`, sezione `decision.mother.judge`): giudica i confronti dalla situazione vera, imparata dagli esiti. `train_mother.py` usa questo al posto di `gain`/`chance`, tolti insieme al loro test. Con il metro nuovo il voto della madre su 129 partite non fa guadagnare: raccolta sospesa.
+- `tests/test_mother.py`: seme fissato in un test che falliva nell'8% dei casi (rete minuscola iniziale "spenta"); la verifica è la stessa.
+- Avviata la prova delle leve comuni (12 indirizzi per tutte le reti, esito vero), regola in `33_rete_madre.md`.
 - TODO: piano comune della madre per coordinare le 8 reti (`33_rete_madre.md`), misurato con lo stesso metodo dei confronti.
 - TODO: RL con la vista a partire dalle ultime reti, verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`). Gli ingressi della minaccia non sono stati verificati da soli.
 

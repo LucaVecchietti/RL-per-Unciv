@@ -67,3 +67,24 @@ Passa se il guadagno nel 10% più spinto supera il doppio del suo errore.
 
 **Prova, regola fissata prima di vedere l'esito:** partite intere con le reti `lungo_*` e Onore preso appena disponibile entro il turno Quick 120, sulle 240 partite di `eval_lungo` (95 vinte).
 Se non è peggio si estendono entrambe fino a 720 partite. Onore è utile davvero se la differenza totale supera il doppio del suo errore. Se è peggio, la stima a 30 turni inganna e il metro va cambiato.
+
+**Esito (31/12): Onore presto è un disastro.** 15 vittorie su 240 contro 95: -33 ± 3 punti. Non è un difetto della prova: le stesse reti senza Onore, rigiocate nello stesso giorno, restano compatibili con il riferimento.
+- Dopo Onore le reti ne completano tutto il ramo; nella partita seguita da vicino Tradizione arriva al turno 83 invece che al 9.
+- **La stima delle reti ingannava:** +8 punti già a 5 turni per Onore entro il turno 30, a situazione identica. Le reti leggono tra i loro ingressi una politica che non conoscono. Intanto la situazione vera peggiorava (a 30 turni: crescita -35%, popolazione -12%).
+
+## Giudice sulla situazione vera (31/12)
+`src/agents/judge.py`: probabilità di vittoria imparata dagli esiti, vedendo solo classifiche mie e del rivale, turno e città. Ogni partita è giudicata da chi non ne ha visto l'esito.
+- Su partite escluse prevede meglio delle reti dal turno 60 in poi (perdita 0,44 contro 0,46; dal 120 0,35 contro 0,42), poco peggio prima (0,54 contro 0,52).
+- Boccia Onore entro il turno 30: -4,7 ± 2,6 a 30 turni, -11,1 ± 3,6 a 40.
+- **Con questo metro il voto della madre non serve ancora a nulla** (129 partite): accordo a 30 turni +0,035 (reti +0,019), 10% più spinto -0,25 ± 0,21. Gran parte del segnale misurato prima era l'errore di stima delle reti, che la madre imparava a imitare.
+- La regola per la conferma a 300 partite usava la stima delle reti: non vale più. La raccolta resta sospesa a 129 partite.
+
+## Leve comuni (dal 31/12)
+Una scelta cambiata da sola sposta la vittoria di circa 0,3 punti e si perde nel caso. Un indirizzo tenuto per tutta la partita la sposta di decine di punti: si può misurare con le vittorie vere, senza stime.
+- 12 leve (espansione, scienza, cultura, esercito, crescita, oro, produzione, meraviglie, guerra, felicità, città-stato, Libertà al posto di Tradizione), ciascuna -1, 0 o +1, che spingono insieme le opzioni collegate in tutte le reti.
+- La spinta è tarata per tipo di decisione: ribalta metà delle scelte di politica, il 30% di costruzioni e coloni, il 10% delle domande ripetute a ogni turno (12 partite di taratura).
+- Ogni partita estrae il suo piano: ogni leva è attiva una volta su quattro. Così ogni partita informa su tutte le leve.
+
+**Regola fissata prima di vedere l'esito:** 1.200 partite su mappe nuove (semi da 11.000.001). Per ogni leva e verso, effetto sulla vittoria con regressione e suo errore.
+Le leve oltre il doppio dell'errore (al massimo le 3 migliori) formano un piano solo, provato sulle 240 partite di `eval_lungo`; se non è peggio, entrambe le prove si estendono a 720.
+Il piano è utile se la differenza totale supera il doppio del suo errore. Se nessuna leva passa, il piano unico non basta e va scelto in base alla situazione.

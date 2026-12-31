@@ -200,6 +200,9 @@ decision:
     dropout: 0.2
     folds: 5                      # gruppi di PARTITE tenuti da parte a turno
     limit: 0.2                    # differenze di vittoria stimata oltre questa contano come questa: le più grandi sono quasi sempre caso
+    judge:                        # il giudice dei confronti: vittoria stimata dalla situazione vera, imparata dagli esiti
+      folds: 10                   # ogni partita è giudicata da chi non ne ha visto l'esito
+      ridge: 0.01                 # freno ai pesi grandi
   rl:
     seeds_start: 2000000          # mappe disgiunte da valutazione e registrazione
     seeds_end: 9000000

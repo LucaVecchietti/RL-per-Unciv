@@ -15,6 +15,7 @@ import torch
 import yaml
 
 from src.agents.decision_policy import DecisionPolicy
+from src.agents.judge import judges
 from src.agents.mother import Mother, Question
 from train_decision_rl import restore, unpack
 
@@ -26,24 +27,10 @@ class Trials(NamedTuple):
     situation: torch.Tensor
     options: torch.Tensor    # (n, 2, caratteristiche): quella presa dalla rete, poi l'alternativa
     recent: torch.Tensor
-    gain: torch.Tensor       # (n, scalini), o (n,) se è uno solo: vittoria stimata con l'alternativa meno quella con la scelta della rete; NaN = non misurata
+    gain: torch.Tensor       # (n, scalini), o (n,) se è uno solo: vittoria stimata dal giudice con l'alternativa meno quella con la scelta della rete; NaN = non misurata
     lesson: torch.Tensor     # come `gain`, ma rispetto alla media delle copie dello stesso punto: meno caso, si usa per imparare (vedi `lessons`)
     preference: torch.Tensor # quanto la rete preferiva l'alternativa (negativo)
     game: torch.Tensor
-
-
-def chance(measure: dict, domains: Sequence[str]) -> float:
-    """Probabilità di vittoria di una situazione misurata: l'esito se la partita è finita, altrimenti la media delle stime di `domains`."""
-    return float(measure["won"]) if measure["ended"] else float(np.mean([measure["values"][d] for d in domains]))
-
-
-def gain(baseline: dict, changed: dict) -> Optional[float]:
-    """Quanto l'alternativa ha cambiato la vittoria stimata; None se le due situazioni non hanno stime dello stesso ambito."""
-    sides = [set(m["values"]) for m in (baseline, changed) if not m["ended"]]
-    domains = sorted(set.intersection(*sides)) if sides else []
-    if sides and not domains:
-        return None
-    return chance(changed, domains) - chance(baseline, domains)
 
 
 def lessons(gains: Sequence[float]) -> list[float]:
@@ -68,16 +55,21 @@ def staircase(points: Sequence[Sequence[float]]) -> list[list[float]]:
 
 
 @torch.no_grad()
-def prepare(mother: Mother, policies: dict[str, DecisionPolicy], paths: Sequence[Path], horizons: Sequence[int], length: int) -> Trials:
-    """Legge i file dei confronti, uno per partita."""
+def prepare(mother: Mother, policies: dict[str, DecisionPolicy], paths: Sequence[Path], horizons: Sequence[int], length: int, judge: dict) -> Trials:
+    """Legge i file dei confronti, uno per partita, e li fa valutare dal giudice (`judge`: sezione `decision.mother.judge` del config)."""
+    games = [(unpack(packed), views, final["won"]) for packed, views, final, _ in (pickle.loads(path.read_bytes()) for path in paths)]
+    known = []
+    for number, (trials, _, _) in enumerate(games):
+        for start, baseline in {id(t["baseline"]): (t["turn"], t["baseline"]) for t in trials}.values():
+            known += [(number, start + h, measure) for h, measure in baseline.items() if not measure["ended"]]
+    referees = judges(known, [won for _, _, won in games], judge["folds"], judge["ridge"])
     parts: list[Trials] = []
-    for number, path in enumerate(paths):
-        packed, views, *_ = pickle.loads(path.read_bytes())
+    for number, (trials, views, _) in enumerate(games):
         points: dict[int, list[tuple[dict, list[float]]]] = {}
-        for trial in unpack(packed):
-            steps = [gain(trial["baseline"][h], trial["changed"][h]) if h in trial["baseline"] and h in trial["changed"] else None for h in horizons]
-            if any(value is not None for value in steps):
-                values = [float("nan") if value is None else value for value in steps]
+        for trial in trials:
+            values = [referees[number].gain(trial["turn"] + h, trial["baseline"][h], trial["changed"][h])
+                      if h in trial["baseline"] and h in trial["changed"] else float("nan") for h in horizons]
+            if not np.isnan(values).all():
                 points.setdefault(id(trial["baseline"]), []).append((trial, values))  # stesso punto = stesso riferimento
         rows = [(*pair, lesson) for point in points.values() for pair, lesson in zip(point, staircase([values for _, values in point]))]
         for trial, values, lesson in rows:
@@ -198,7 +190,7 @@ def main(arguments: Optional[Sequence[str]] = None) -> None:
     paths = sorted((Path(cfg["data_dir"]) / f"trials_{args.trials}").glob("*.pkl"))
     if len(paths) < hyper["folds"]:
         raise SystemExit(f"servono almeno {hyper['folds']} partite, ce ne sono {len(paths)}")
-    trials = prepare(fresh(), policies, paths, hyper["horizons"], cfg["trials"]["recent"])
+    trials = prepare(fresh(), policies, paths, hyper["horizons"], cfg["trials"]["recent"], hyper["judge"])
     print(f"{len(trials.gain)} confronti da {len(paths)} partite", flush=True)
     vote, epochs = torch.zeros(len(trials.gain)), []
     for member in range(hyper["members"]):
