@@ -49,3 +49,12 @@ Ogni rete gioca il proprio pezzo in modo standard: è la base. La madre deve far
 Il voto da solo non basta: corregge una scelta alla volta, dopo che è stata presa. Oggi la madre vede le ultime 16 decisioni del turno, non un piano.
 Il **piano comune** (punto 5) diventa quindi parte del lavoro e non un'aggiunta: la madre sceglie un indirizzo per alcuni turni (per esempio espansione, scienza, cultura, guerra a un rivale, difesa) e le 8 reti lo ricevono come ingresso.
 Si misura come i voti: stesso salvataggio, piani diversi tenuti fino a 40-80 turni. Un piano muove molte scelte insieme, quindi il suo effetto dovrebbe emergere dal rumore più di quello di una scelta singola: ipotesi da verificare.
+
+## Conferma del 31/12: 83 partite nuove, 11.630 confronti
+- **Regola fissata: non passata.** Voto misto giudicato a 30 turni, 10% più spinto: +0,34 ± 0,29 centesimi, meno del doppio dell'errore. Il veto non si scrive.
+- Il voto però è confermato migliore del caso e delle reti, e cresce con i dati: accordo a 10 turni +0,133 ± 0,012 (era +0,084 con 40 partite; reti +0,036), a 30 turni +0,066 ± 0,010 (era +0,036; reti +0,011).
+- Va bene in civiltà, gestione, minori, governo. Ancora nulla in acquisti, esercito, città e quasi nulla nelle unità.
+- Sa quando l'alternativa è peggiore (dove vota contro: -0,59 a 30 turni; dove vota a favore: -0,04), non ancora quando è migliore.
+
+**Prossima conferma, regola fissata prima di misurare il voto a scalini:** a 300 partite, voto a scalini (6 scalini, media di 5 reti), giudicato a 30 turni solo sulle partite raccolte dopo le prime 127 (`strumenti/partite_viste_2.txt`).
+Passa se il guadagno nel 10% più spinto supera il doppio del suo errore.
