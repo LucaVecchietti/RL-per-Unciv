@@ -58,3 +58,12 @@ Si misura come i voti: stesso salvataggio, piani diversi tenuti fino a 40-80 tur
 
 **Prossima conferma, regola fissata prima di misurare il voto a scalini:** a 300 partite, voto a scalini (6 scalini, media di 5 reti), giudicato a 30 turni solo sulle partite raccolte dopo le prime 127 (`strumenti/partite_viste_2.txt`).
 Passa se il guadagno nel 10% più spinto supera il doppio del suo errore.
+
+## Voto a scalini su 127 partite (31/12, partite mai viste a turno)
+- Accordo a 5 / 10 / 20 / 30 / 40 / 80 turni: +0,17 / +0,13 / +0,08 / +0,06 / +0,06 / +0,03. Più si guarda lontano, più il caso copre l'effetto. Quello a 80 turni non si distingue dal caso.
+- Nelle scelte di civiltà il 5% più spinto guadagna +4,0 ± 0,9 a 5 turni, +3,4 ± 0,7 a 10, +3,1 ± 1,1 a 30; a 40 turni non si vede più (-0,5 ± 2,1, 25 casi).
+- Sono quasi tutte la stessa correzione: **prendere presto la politica Onore (Honor)** al posto di Tradizione, Libertà o dei loro rami. Nelle scelte confrontate entro il turno 120 le reti non la prendono mai.
+- Attenzione: il guadagno è la vittoria stimata dalle reti, che di partite con Onore presto non ne hanno viste. Può essere una lezione vera o un errore della stima.
+
+**Prova, regola fissata prima di vedere l'esito:** partite intere con le reti `lungo_*` e Onore preso appena disponibile entro il turno Quick 120, sulle 240 partite di `eval_lungo` (95 vinte).
+Se non è peggio si estendono entrambe fino a 720 partite. Onore è utile davvero se la differenza totale supera il doppio del suo errore. Se è peggio, la stima a 30 turni inganna e il metro va cambiato.
