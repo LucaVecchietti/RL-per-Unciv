@@ -125,6 +125,11 @@ Le partite si possono quindi fermare al turno Quick 100: 23 secondi l'una, circa
 - Dannose anche: esploratori spinti -20,7, Libertà al posto di Tradizione -8,7, lavoratori frenati -7,6, guerra spinta -4,0 (errore circa 1,5). Le altre non si distinguono da zero.
 - Piano in verifica sulle partite intere: più meraviglie e meno esploratori fino al turno 100 (`strumenti/avvio_verifica.sh`).
 
+**Verifica (1/1/2027, 720 partite intere): il piano d'avvio non passa.** 333 vittorie con il piano e 333 con le reti da sole (0,0 ± 2,1).
+- Prime 240: 107 contro 95. Le 480 nuove: 226 contro 238. Il vantaggio iniziale era un caso.
+- **Il giudice al turno 100 riconosce i danni grandi, non i guadagni piccoli.** Possibile motivo: le meraviglie alzano subito il punteggio, che il giudice guarda, senza far vincere di più. Le partite brevi servono solo a scartare.
+- Riferimento più solido per le reti `lungo`: 46% di vittorie su 720 partite (Tiny 66%, Small 41%, Medium 39%, Large 21%, Huge 0 su 30); 174 eliminati e 213 superati.
+
 ## Leve accese solo nel finale (1/1/2027)
 Richiesta dell'utente: migliorare anche la parte avanzata. Qui il giudice non serve: le partite si giocano fino in fondo.
 - Partite intere con le reti da sole, salvate al turno Quick 150 (`strumenti/finale.py parti`). Si tengono quelle ancora in bilico: vittoria prevista tra il 10% e il 90% dal giudice, che ha imparato da altre partite.
