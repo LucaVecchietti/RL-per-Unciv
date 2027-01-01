@@ -97,3 +97,12 @@ Il piano è utile se la differenza totale supera il doppio del suo errore. Se ne
 **Dove si perde** (1.248 partite, versioni diverse delle reti): circa metà delle sconfitte sono eliminazioni (23% nei duelli, spesso oltre il 55% con più rivali), il resto quasi tutte vittorie scientifiche dei rivali.
 Mappe Huge 15% di vittorie, Large 24%, Medium 33%, Small 40%, Tiny 53%; l'AI integrata 0, 4, 16, 19, 25%.
 Prossimo passo: difesa accesa solo quando serve. Prima 120 partite registrate turno per turno (`strumenti/morti.py`) per vedere come si viene eliminati.
+
+## Difesa solo in pericolo (1/1/2027)
+120 partite registrate turno per turno: 63 vinte, 38 perse da superati, 19 da eliminati.
+- Si muore quasi sempre allo stesso modo: un vicino a 4-6 caselle, circa 3 volte più forte, dichiara guerra e di solito dopo 5 turni le città cominciano a cadere. Prima del crollo di solito non c'è nessuna guerra in corso.
+- **Allarme:** vicino entro 10 caselle, o nemici in guerra, con logaritmo del rapporto di forze oltre 0,7 (il doppio di noi). Acceso il 46% del tempo in chi viene eliminato, il 27% nei superati, il 16% in chi vince; suona almeno 10 turni prima nel 79% delle eliminazioni.
+- Con l'allarme acceso le reti sono spinte verso truppe e mura; spento, giocano da sole. Due versioni: lieve (taratura delle leve) e forte (ribalta circa metà delle scelte di costruzione e acquisto).
+
+**Regola fissata prima di vedere l'esito:** lieve, forte e reti da sole sulle stesse 240 mappe (semi da 11.100.001). La versione con più vittorie, se ne ha più delle reti da sole, passa alla verifica sulle 240 partite di `eval_lungo` e poi a 720.
+Conta solo la verifica: la difesa è utile se la differenza supera il doppio del suo errore.
