@@ -106,3 +106,15 @@ Prossimo passo: difesa accesa solo quando serve. Prima 120 partite registrate tu
 
 **Regola fissata prima di vedere l'esito:** lieve, forte e reti da sole sulle stesse 240 mappe (semi da 11.100.001). La versione con più vittorie, se ne ha più delle reti da sole, passa alla verifica sulle 240 partite di `eval_lungo` e poi a 720.
 Conta solo la verifica: la difesa è utile se la differenza supera il doppio del suo errore.
+
+**Esito (1/1/2027): la difesa non passa.** Reti da sole 124 vittorie su 240, lieve 113 (-4,6 ± 3,7), forte 122 (-0,8 ± 3,7). Niente verifica.
+- La forte riduce le eliminazioni (da 48 a 32), ma i superati salgono da 68 a 86: chi si salva è ormai indietro e perde lo stesso. Il problema nasce prima.
+
+## Leve accese solo nell'avvio (1/1/2027)
+Su 240 partite registrate, il giudice alla sola situazione del turno 100 mette in ordine vinte e perse nell'83% dei casi e spiega un terzo della differenza (fuori partita).
+Le partite si possono quindi fermare al turno Quick 100: 23 secondi l'una, circa 3 volte più partite all'ora. Giocando sulle stesse mappe del controllo il caso pesa meno.
+- 14 leve: le 12 comuni più lavoratori ed esploratori, spinte tarate di nuovo sui primi 100 turni (`strumenti/avvio_leve.py`).
+
+**Regola fissata prima di vedere l'esito:** 2.400 partite (240 mappe, 10 piani a caso ciascuna). Misura: differenza di probabilità di vittoria al turno 100 dal controllo sulla stessa mappa (`strumenti/avvio_leve_esito.py`).
+- Controllo del metodo: l'espansione spinta o frenata e l'esercito spinto, che nelle partite intere fanno perdere molto, devono risultare negative anche qui. Altrimenti il giudice al turno 100 inganna e le altre leve non si usano.
+- Le leve oltre 2,5 volte l'errore (al massimo 3) formano un piano acceso fino al turno 100, provato su partite intere con i semi di `eval_lungo`: 240, poi 720 se non è peggio. È utile solo se la differenza totale supera il doppio del suo errore.
