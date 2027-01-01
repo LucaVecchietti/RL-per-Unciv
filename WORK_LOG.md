@@ -239,6 +239,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Nuovo `src/agents/judge.py` (+ `tests/test_judge.py`, sezione `decision.mother.judge`): giudica i confronti dalla situazione vera, imparata dagli esiti. `train_mother.py` usa questo al posto di `gain`/`chance`, tolti insieme al loro test. Con il metro nuovo il voto della madre su 129 partite non fa guadagnare: raccolta sospesa.
 - `tests/test_mother.py`: seme fissato in un test che falliva nell'8% dei casi (rete minuscola iniziale "spenta"); la verifica è la stessa.
 - Avviata la prova delle leve comuni (12 indirizzi per tutte le reti, esito vero), regola in `33_rete_madre.md`.
+- **Leve comuni, 1.200 partite: nessuna aiuta** (migliore +4,5 ± 3,8; espansione ed esercito spinti fanno perdere molto). Metà delle sconfitte sono eliminazioni: si passa alla difesa accesa solo quando serve.
 - TODO: piano comune della madre per coordinare le 8 reti (`33_rete_madre.md`), misurato con lo stesso metodo dei confronti.
 - TODO: RL con la vista a partire dalle ultime reti, verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`). Gli ingressi della minaccia non sono stati verificati da soli.
 

@@ -88,3 +88,12 @@ Una scelta cambiata da sola sposta la vittoria di circa 0,3 punti e si perde nel
 **Regola fissata prima di vedere l'esito:** 1.200 partite su mappe nuove (semi da 11.000.001). Per ogni leva e verso, effetto sulla vittoria con regressione e suo errore.
 Le leve oltre il doppio dell'errore (al massimo le 3 migliori) formano un piano solo, provato sulle 240 partite di `eval_lungo`; se non è peggio, entrambe le prove si estendono a 720.
 Il piano è utile se la differenza totale supera il doppio del suo errore. Se nessuna leva passa, il piano unico non basta e va scelto in base alla situazione.
+
+**Esito (1/1/2027, 1.200 partite): nessuna leva passa.** Senza leve 45,8% di vittorie (48 partite); ogni leva in più peggiora in media.
+- Le migliori: meraviglie +4,5 ± 3,8, produzione +4,5 ± 4,0. Le peggiori: espansione spinta -31 ± 2, frenata -21 ± 3; esercito spinto -16 ± 3; Libertà al posto di Tradizione -14 ± 3; meraviglie frenate -12 ± 4.
+- Far dipendere le leve da numero di rivali, velocità e mod non prevede meglio su partite escluse (errore 0,1744 contro 0,1725). Meraviglie con almeno 4 rivali: +19 ± 6, ma è il caso migliore di 21 guardati: da riprovare, non da adottare.
+- Un indirizzo fisso deciso a inizio partita non basta: le reti sono già vicine al meglio per spinte uguali dall'inizio alla fine.
+
+**Dove si perde** (1.248 partite, versioni diverse delle reti): circa metà delle sconfitte sono eliminazioni (23% nei duelli, spesso oltre il 55% con più rivali), il resto quasi tutte vittorie scientifiche dei rivali.
+Mappe Huge 15% di vittorie, Large 24%, Medium 33%, Small 40%, Tiny 53%; l'AI integrata 0, 4, 16, 19, 25%.
+Prossimo passo: difesa accesa solo quando serve. Prima 120 partite registrate turno per turno (`strumenti/morti.py`) per vedere come si viene eliminati.
