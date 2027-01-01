@@ -118,3 +118,9 @@ Le partite si possono quindi fermare al turno Quick 100: 23 secondi l'una, circa
 **Regola fissata prima di vedere l'esito:** 2.400 partite (240 mappe, 10 piani a caso ciascuna). Misura: differenza di probabilità di vittoria al turno 100 dal controllo sulla stessa mappa (`strumenti/avvio_leve_esito.py`).
 - Controllo del metodo: l'espansione spinta o frenata e l'esercito spinto, che nelle partite intere fanno perdere molto, devono risultare negative anche qui. Altrimenti il giudice al turno 100 inganna e le altre leve non si usano.
 - Le leve oltre 2,5 volte l'errore (al massimo 3) formano un piano acceso fino al turno 100, provato su partite intere con i semi di `eval_lungo`: 240, poi 720 se non è peggio. È utile solo se la differenza totale supera il doppio del suo errore.
+
+**Esito (1/1/2027, 2.400 partite): il metodo regge e due leve passano.** Punti di probabilità di vittoria al turno 100, a parità di mappa:
+- Controllo superato: espansione spinta -25,1 ± 1,7, frenata -25,0 ± 1,5, esercito spinto -11,2 ± 1,5.
+- **Meraviglie spinte +4,9 ± 1,5, esploratori frenati +4,4 ± 1,4.** Le meraviglie davano +4,5 ± 3,8 anche nelle partite intere.
+- Dannose anche: esploratori spinti -20,7, Libertà al posto di Tradizione -8,7, lavoratori frenati -7,6, guerra spinta -4,0 (errore circa 1,5). Le altre non si distinguono da zero.
+- Piano in verifica sulle partite intere: più meraviglie e meno esploratori fino al turno 100 (`strumenti/avvio_verifica.sh`).
