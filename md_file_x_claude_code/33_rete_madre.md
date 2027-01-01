@@ -124,3 +124,11 @@ Le partite si possono quindi fermare al turno Quick 100: 23 secondi l'una, circa
 - **Meraviglie spinte +4,9 ± 1,5, esploratori frenati +4,4 ± 1,4.** Le meraviglie davano +4,5 ± 3,8 anche nelle partite intere.
 - Dannose anche: esploratori spinti -20,7, Libertà al posto di Tradizione -8,7, lavoratori frenati -7,6, guerra spinta -4,0 (errore circa 1,5). Le altre non si distinguono da zero.
 - Piano in verifica sulle partite intere: più meraviglie e meno esploratori fino al turno 100 (`strumenti/avvio_verifica.sh`).
+
+## Leve accese solo nel finale (1/1/2027)
+Richiesta dell'utente: migliorare anche la parte avanzata. Qui il giudice non serve: le partite si giocano fino in fondo.
+- Partite intere con le reti da sole, salvate al turno Quick 150 (`strumenti/finale.py parti`). Si tengono quelle ancora in bilico: vittoria prevista tra il 10% e il 90% dal giudice, che ha imparato da altre partite.
+- Da ogni salvataggio si riparte con piani a caso, accesi fino alla fine. 14 leve: le comuni senza Libertà, più lavoratori, mura e spazio (Apollo e pezzi dell'astronave), con spinte tarate sul finale.
+
+**Regola fissata prima di vedere l'esito:** 300 mappe di partenza, poi 10 piani per ogni salvataggio in bilico. Misura: vittoria vera, a parità di salvataggio (`strumenti/finale_esito.py`).
+Le leve oltre 2,5 volte l'errore (al massimo 3) formano il piano del finale. Si verifica su mappe nuove con partite intere, insieme al piano d'avvio se quello è passato: 240, poi 720 se non è peggio. È utile solo se la differenza supera il doppio del suo errore.
