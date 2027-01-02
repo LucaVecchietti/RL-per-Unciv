@@ -181,3 +181,11 @@ Sulle 720 partite di `lungo` la quota di vittorie va letta contro quella alla pa
 **Esito (2/1/2027): debolezza non confermata, 19 vittorie su 120 contro 12,2 alla pari** (1,6 volte, come con meno rivali). Le 2 su 47 erano un caso.
 - Large 10 su 44, Huge 9 su 76. Sconfitte: 58 per vittoria scientifica di un rivale, 43 eliminazioni.
 - A Prince le reti vincono quindi circa 1,6 volte la quota alla pari su ogni dimensione e numero di rivali: niente addestramento a parte per le mappe grandi.
+
+## Le reti di oggi a King (2/1/2027)
+Le 0 vittorie su 100 a King (sia RL sia AI integrata) sono delle prime reti, nel solo duello contro Roma. Quelle attuali non sono mai state misurate a King.
+
+**Regola fissata prima di vedere l'esito:** reti `lungo`, partite varie, le prime 120 mappe di `eval_lungo` (47 vittorie a Prince).
+- Almeno 6 vittorie (5%): King dà abbastanza segnale per entrare come quota delle partite di addestramento.
+- Meno di 6: si resta a Prince finché non migliora la sopravvivenza, e si cerca una difficoltà intermedia.
+- È una misura: da sola non fa adottare né scartare reti.
