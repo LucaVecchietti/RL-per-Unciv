@@ -146,3 +146,14 @@ Le leve oltre 2,5 volte l'errore (al massimo 3) formano il piano del finale. Si 
 
 **Conferma, regola fissata prima di giocarla:** piano fisso con le tre leve coerenti nei due versi (aiutano se spinte, danneggiano se frenate): meraviglie, spazio, felicità, dal turno 150 alla fine.
 300 mappe nuove (semi da 11.400.001); da ogni salvataggio in bilico 3 finali con il piano e 2 con le reti da sole, più l'originale (`strumenti/finale_conferma.sh`). Il piano è utile solo se la differenza supera il doppio del suo errore.
+
+**Conferma (2/1/2027): il piano fisso del finale non passa.** 176 salvataggi nuovi, 880 finali più gli originali: piano 42,8%, reti da sole 45,8%, differenza -3,0 ± 2,1.
+- Il +6,6 dei dati precedenti era un caso, come il vantaggio iniziale del piano d'avvio.
+- Partendo dallo stesso salvataggio, le reti da sole ottengono sempre lo stesso esito nel 65% dei casi.
+- **Strada delle spinte fisse chiusa:** difesa, avvio e finale provati su partite intere, nessun guadagno.
+
+## Il merito delle scelte nell'addestramento (2/1/2027)
+In `train_decision_rl.py` ogni scelta riceve merito dalla vittoria stimata dalla rete stessa, con lambda 0,95 **per decisione**: il merito si spegne dopo circa 20 decisioni, spesso meno di un turno. L'esito vero arriva quasi solo attraverso la stima delle reti, la stessa che si è rivelata ingannevole con Onore.
+- Ipotesi: le reti si sono fermate perché imparano in buona parte dai propri errori di stima.
+- Alternativa: merito calcolato per turno, con il giudice sulla situazione vera al posto della stima delle reti.
+- Prima di riaddestrare si misura sulle stesse partite (`strumenti/segnale.py`) quale dei due modi spinge le reti nella direzione delle vittorie vere, su partite non usate per calcolare la spinta.
