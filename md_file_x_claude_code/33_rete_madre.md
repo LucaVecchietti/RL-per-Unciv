@@ -157,3 +157,8 @@ In `train_decision_rl.py` ogni scelta riceve merito dalla vittoria stimata dalla
 - Ipotesi: le reti si sono fermate perché imparano in buona parte dai propri errori di stima.
 - Alternativa: merito calcolato per turno, con il giudice sulla situazione vera al posto della stima delle reti.
 - Prima di riaddestrare si misura sulle stesse partite (`strumenti/segnale.py`) quale dei due modi spinge le reti nella direzione delle vittorie vere, su partite non usate per calcolare la spinta.
+
+**Regola fissata prima di vedere l'esito:** 1.000 partite giocate come in addestramento (semi da 11.500.001), 8 reti, 5 gruppi (`strumenti/segnale_esito.py`).
+- Modi a confronto: quello di oggi; merito per turno con il giudice, che si spegne in 5, 20 o 60 turni; esito vero senza stime.
+- Ogni spinta si calcola su 4/5 delle partite e si misura sulle altre con l'esito vero. Conta il valore "insieme" delle 8 reti, in multipli dell'errore.
+- Se il migliore tra i nuovi supera 2 e supera quello di oggi, si riaddestra con quello e si giudica su partite intere. Se supera 2 solo quello di oggi, l'ipotesi è sbagliata. Se nessuno supera 2, 1.000 partite non bastano a distinguerli e il limite è la quantità di segnale.
