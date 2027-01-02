@@ -153,7 +153,7 @@ Le leve oltre 2,5 volte l'errore (al massimo 3) formano il piano del finale. Si 
 - **Strada delle spinte fisse chiusa:** difesa, avvio e finale provati su partite intere, nessun guadagno.
 
 ## Il merito delle scelte nell'addestramento (2/1/2027)
-In `train_decision_rl.py` ogni scelta riceve merito dalla vittoria stimata dalla rete stessa, con lambda 0,95 **per decisione**: il merito si spegne dopo circa 20 decisioni, spesso meno di un turno. L'esito vero arriva quasi solo attraverso la stima delle reti, la stessa che si è rivelata ingannevole con Onore.
+In `train_decision_rl.py` ogni scelta riceve merito dalla vittoria stimata dalla rete stessa, con lambda 0,95 **per decisione**: il merito si spegne dopo circa 20 decisioni. In turni Quick (mediana su 7 partite): unità 0, minori 1, governo 2, gestione 5, acquisti 8, esercito 13, città 13, civiltà 58. L'esito vero arriva quasi solo attraverso la stima delle reti, la stessa che si è rivelata ingannevole con Onore.
 - Ipotesi: le reti si sono fermate perché imparano in buona parte dai propri errori di stima.
 - Alternativa: merito calcolato per turno, con il giudice sulla situazione vera al posto della stima delle reti.
 - Prima di riaddestrare si misura sulle stesse partite (`strumenti/segnale.py`) quale dei due modi spinge le reti nella direzione delle vittorie vere, su partite non usate per calcolare la spinta.
