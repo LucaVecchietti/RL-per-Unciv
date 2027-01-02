@@ -248,6 +248,8 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **Leve del finale, 1.720 partite da 172 salvataggi: nessuna passa la soglia** (meraviglie +6,0 ± 2,8). Scegliere in base alla situazione non rende più che scegliere sempre lo stesso piano. In conferma su mappe nuove un piano fisso leggero: meraviglie, spazio, felicità.
 - **Piano fisso del finale non confermato** su mappe nuove: 42,8% contro 45,8% (-3,0 ± 2,1). Strada delle spinte fisse chiusa.
 - Ipotesi in verifica: nell'addestramento il merito delle scelte viene quasi tutto dalla stima delle reti (si spegne dopo circa 20 decisioni, cioè pochi turni per le reti che decidono spesso). Raccolta di partite per confrontarlo con un merito basato sul giudice.
+- **Merito delle scelte: nessun modo si distingue dal caso** (2/1/2027, 1.000 partite). Oggi -0,5 errori, il migliore tra i nuovi +0,2: niente riaddestramento. Un ciclo usa 64 partite, molto meno di quante qui non bastano.
+- **La debolezza sono i tanti rivali, non la mappa grande** (2/1/2027). Fino a 7 rivali circa 1,6 volte la quota alla pari; con 8 o più 2 vittorie su 47. Verifica in corso su 120 mappe nuove (`strumenti/morti.py`).
 - TODO: piano comune della madre per coordinare le 8 reti (`33_rete_madre.md`), misurato con lo stesso metodo dei confronti.
 - TODO: RL con la vista a partire dalle ultime reti, verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`). Gli ingressi della minaccia non sono stati verificati da soli.
 

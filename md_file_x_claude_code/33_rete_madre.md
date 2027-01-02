@@ -162,3 +162,18 @@ In `train_decision_rl.py` ogni scelta riceve merito dalla vittoria stimata dalla
 - Modi a confronto: quello di oggi; merito per turno con il giudice, che si spegne in 5, 20 o 60 turni; esito vero senza stime.
 - Ogni spinta si calcola su 4/5 delle partite e si misura sulle altre con l'esito vero. Conta il valore "insieme" delle 8 reti, in multipli dell'errore.
 - Se il migliore tra i nuovi supera 2 e supera quello di oggi, si riaddestra con quello e si giudica su partite intere. Se supera 2 solo quello di oggi, l'ipotesi è sbagliata. Se nessuno supera 2, 1.000 partite non bastano a distinguerli e il limite è la quantità di segnale.
+
+**Esito (2/1/2027, 1.000 partite, 426 vinte): nessun modo supera 2, non si riaddestra.** Insieme: oggi -0,5; giudice 5/20/60 turni +0,2 / -0,2 / -1,7; esito vero -2,0. Con l'errore calcolato partita per partita (le 8 reti giocano le stesse partite): -0,5; +0,2; -0,3; -1,8; -2,0.
+- L'ipotesi non è confermata né smentita: con 1.000 partite nessuna spinta si distingue dal caso.
+- Un ciclo di addestramento usa 64 partite: molto meno di quante qui non bastano a vedere una direzione. È una spiegazione plausibile dello stallo di `lungo`.
+- Il giudice invece stima bene chi vince: errore quadratico 0,139 contro 0,245 tirando a indovinare.
+
+## Tanti rivali, non mappe grandi (2/1/2027)
+Sulle 720 partite di `lungo` la quota di vittorie va letta contro quella alla pari, 1 / (rivali + 1).
+- Fino a 7 rivali le reti vincono circa 1,6 volte la quota alla pari, su ogni dimensione di mappa.
+- Con 8 o più rivali: 2 vittorie su 47 (alla pari circa 5). Large con 5-7 rivali va bene, con 8 no.
+- L'AI integrata al nostro posto: vicina alla quota con pochi rivali, 0 vittorie su 32 con 8 o più.
+
+**Regola fissata prima di vedere l'esito:** 120 mappe nuove (semi da 11.600.001 a 11.602,253) con almeno 8 rivali, reti `lungo`, situazione registrata turno per turno (`strumenti/morti.py`).
+- Vittorie alla pari attese 12.2. Con al massimo quelle vittorie la debolezza è confermata e diventa il prossimo obiettivo; sopra, non è un problema a parte.
+- Le registrazioni servono a vedere quando e come si perde, prima di scegliere il rimedio.
