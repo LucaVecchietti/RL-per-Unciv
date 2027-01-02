@@ -174,6 +174,6 @@ Sulle 720 partite di `lungo` la quota di vittorie va letta contro quella alla pa
 - Con 8 o più rivali: 2 vittorie su 47 (alla pari circa 5). Large con 5-7 rivali va bene, con 8 no.
 - L'AI integrata al nostro posto: vicina alla quota con pochi rivali, 0 vittorie su 32 con 8 o più.
 
-**Regola fissata prima di vedere l'esito:** 120 mappe nuove (semi da 11.600.001 a 11.602,253) con almeno 8 rivali, reti `lungo`, situazione registrata turno per turno (`strumenti/morti.py`).
-- Vittorie alla pari attese 12.2. Con al massimo quelle vittorie la debolezza è confermata e diventa il prossimo obiettivo; sopra, non è un problema a parte.
+**Regola fissata prima di vedere l'esito:** 120 mappe nuove (semi da 11.600.001 a 11.602.253) con almeno 8 rivali (il 5% di quelle estratte, anche in addestramento), reti `lungo`, situazione registrata turno per turno (`strumenti/morti.py`).
+- Vittorie alla pari attese 12,2. Con al massimo quelle vittorie la debolezza è confermata e diventa il prossimo obiettivo; sopra, non è un problema a parte.
 - Le registrazioni servono a vedere quando e come si perde, prima di scegliere il rimedio.
