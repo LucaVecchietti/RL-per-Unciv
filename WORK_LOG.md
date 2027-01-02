@@ -245,6 +245,7 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - **Leve d'avvio, 2.400 partite brevi: passano più meraviglie (+4,9 ± 1,5) e meno esploratori (+4,4 ± 1,4)**; il giudice ritrova i danni già noti di espansione ed esercito. Piano in verifica su partite intere.
 - **Piano d'avvio su 720 partite intere: 333 vittorie contro 333, non adottato.** Il giudice al turno 100 basta per scartare le idee dannose, non per trovare guadagni piccoli.
 - Avviate le leve del finale: stesse partite salvate al turno 150 e giocate fino in fondo, conta la vittoria vera (`33_rete_madre.md`).
+- **Leve del finale, 1.720 partite da 172 salvataggi: nessuna passa la soglia** (meraviglie +6,0 ± 2,8). Scegliere in base alla situazione non rende più che scegliere sempre lo stesso piano. In conferma su mappe nuove un piano fisso leggero: meraviglie, spazio, felicità.
 - TODO: piano comune della madre per coordinare le 8 reti (`33_rete_madre.md`), misurato con lo stesso metodo dei confronti.
 - TODO: RL con la vista a partire dalle ultime reti, verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`). Gli ingressi della minaccia non sono stati verificati da soli.
 

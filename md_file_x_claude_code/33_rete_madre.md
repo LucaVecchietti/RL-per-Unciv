@@ -137,3 +137,12 @@ Richiesta dell'utente: migliorare anche la parte avanzata. Qui il giudice non se
 
 **Regola fissata prima di vedere l'esito:** 300 mappe di partenza, poi 10 piani per ogni salvataggio in bilico. Misura: vittoria vera, a parità di salvataggio (`strumenti/finale_esito.py`).
 Le leve oltre 2,5 volte l'errore (al massimo 3) formano il piano del finale. Si verifica su mappe nuove con partite intere, insieme al piano d'avvio se quello è passato: 240, poi 720 se non è peggio. È utile solo se la differenza supera il doppio del suo errore.
+
+**Esito (2/1/2027, 1.720 finali da 172 salvataggi): nessuna leva passa la soglia di 2,5 errori.** Reti da sole 44,2%, piani a caso 36,5%.
+- Le migliori: meraviglie +6,0 ± 2,8 (frenate -5,5 ± 2,6), cultura frenata +3,8 ± 2,8.
+- Dannose: espansione -29,5, lavoratori -19,7, guerra -14,5, scienza -10,6, esercito -6,8 (spinte, errore circa 2,7).
+- **La situazione non aggiunge nulla.** Scegliere il piano migliore tra quelli giocati, per salvataggi mai visti, rende +7,3 ± 3,1 guardando la situazione e +6,6 ± 3,1 senza guardarla.
+- Quel +6,6 è un'ipotesi nata da questi dati: forse un piano fisso e leggero aiuta.
+
+**Conferma, regola fissata prima di giocarla:** piano fisso con le tre leve coerenti nei due versi (aiutano se spinte, danneggiano se frenate): meraviglie, spazio, felicità, dal turno 150 alla fine.
+300 mappe nuove (semi da 11.400.001); da ogni salvataggio in bilico 3 finali con il piano e 2 con le reti da sole, più l'originale (`strumenti/finale_conferma.sh`). Il piano è utile solo se la differenza supera il doppio del suo errore.
