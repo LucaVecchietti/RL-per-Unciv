@@ -250,6 +250,8 @@ Battere l'AI di Unciv a difficoltà bassa in modo misurabile. Fuori scope: self-
 - Ipotesi in verifica: nell'addestramento il merito delle scelte viene quasi tutto dalla stima delle reti (si spegne dopo circa 20 decisioni, cioè pochi turni per le reti che decidono spesso). Raccolta di partite per confrontarlo con un merito basato sul giudice.
 - **Merito delle scelte: nessun modo si distingue dal caso** (2/1/2027, 1.000 partite). Oggi -0,5 errori, il migliore tra i nuovi +0,2: niente riaddestramento. Un ciclo usa 64 partite, molto meno di quante qui non bastano.
 - **Mappe grandi e tanti rivali: nessuna debolezza a parte** (2/1/2027). Con 8 o più rivali 19 vittorie su 120 mappe nuove contro 12,2 alla pari: circa 1,6 volte, come con meno rivali. Le 2 su 47 viste prima erano un caso.
+- **King: 5 vittorie su 120, contro 47 a Prince sulle stesse mappe** (2/1/2027); eliminazioni da 32 a 70. Troppo poche per addestrare a quel livello.
+- **Difficoltà a metà strada nel motore** (`RlDifficulty.kt`, es. `Prince-King-50`; jar `Unciv-5.0.10-livelli.jar`, patch aggiornata). In corso la misura su 120 mappe per scegliere il livello dell'addestramento.
 - TODO: piano comune della madre per coordinare le 8 reti (`33_rete_madre.md`), misurato con lo stesso metodo dei confronti.
 - TODO: RL con la vista a partire dalle ultime reti, verifica sulle 240 partite; adottare solo se migliore di `nuovo` (allora aggiornare anche `Unciv-5.0.10-agente.jar`). Gli ingressi della minaccia non sono stati verificati da soli.
 

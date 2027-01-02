@@ -189,3 +189,14 @@ Le 0 vittorie su 100 a King (sia RL sia AI integrata) sono delle prime reti, nel
 - Almeno 6 vittorie (5%): King dà abbastanza segnale per entrare come quota delle partite di addestramento.
 - Meno di 6: si resta a Prince finché non migliora la sopravvivenza, e si cerca una difficoltà intermedia.
 - È una misura: da sola non fa adottare né scartare reti.
+
+**Esito (2/1/2027): 5 vittorie su 120 a King, contro 47 a Prince sulle stesse mappe.** Sotto soglia: si resta a Prince e si cerca una difficoltà intermedia. Le eliminazioni passano da 32 a 70.
+- A King i rivali pagano il 15% in meno, partono con una tecnologia e unità extra e usano i valori interni di "Chieftain" invece di quelli di "Prince". Il gioco non ha vie di mezzo.
+
+## Difficoltà a metà strada (2/1/2027)
+`RlDifficulty.kt` nel motore (patch 5.0.10, jar `unciv/Unciv-5.0.10-livelli.jar`): il nome `Prince-King-50` mescola al 50% i valori dei due livelli, compresi quelli interni dei rivali; tecnologie e unità extra dal 50% in su. Gli altri livelli non cambiano. Una partita salvata a un livello intermedio non si riprende in un altro processo.
+- Perché serve: a Prince l'addestramento è fermo; con rivali più forti ci sono più sconfitte da cui imparare a difendersi, ma a King si vince troppo poco per avere segnale.
+
+**Regola fissata prima di vedere l'esito:** reti `lungo`, le stesse 120 mappe, `Prince-King-50`.
+- Da 12 a 36 vittorie (10-30%): si addestra a quel livello. Meno di 12: si prova il 25%. Più di 36: il 75%.
+- Dopo l'addestramento si giudica sulle stesse mappe a quel livello **e** a Prince: le reti nuove si adottano solo se vincono di più, oltre 2 errori, almeno in uno dei due e non perdono nell'altro.

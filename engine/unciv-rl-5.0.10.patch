@@ -2962,7 +2962,7 @@ index 6b644b9e504f4d8656f72100d43e7f447b344b7d..50d3e547d94714e4997938922404741e
      }
      fun tryMoveToTile(tileView: TileView): Boolean {
 diff --git a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
-index ccda80c8bc59126edc536cf9349141aaa3536f35..60fed1dbf6b2cc2616d13d7b0394a1b5cf2ebed6 100644
+index ccda80c8bc59126edc536cf9349141aaa3536f35..4589b2b2703fcef7a3f2228d39bd369dd7c605bc 100644
 --- a/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 +++ b/desktop/src/com/unciv/app/desktop/DesktopLauncher.kt
 @@ -8,6 +8,7 @@ import com.badlogic.gdx.utils.SharedLibraryLoader
@@ -2973,7 +2973,7 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..60fed1dbf6b2cc2616d13d7b0394a1b5
  import com.unciv.logic.files.SETTINGS_FILE_NAME
  import com.unciv.logic.files.UncivFiles
  import com.unciv.models.metadata.GameSettings
-@@ -36,9 +37,479 @@ import kotlin.system.exitProcess
+@@ -36,9 +37,480 @@ import kotlin.system.exitProcess
  
  internal object DesktopLauncher {
  
@@ -2984,6 +2984,7 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..60fed1dbf6b2cc2616d13d7b0394a1b5
 +                        cityStates: Int? = null, speedName: String? = null, turnLimit: Int = 500, mod: String? = null): com.unciv.logic.GameInfo {
 +        val params = com.unciv.models.metadata.GameParameters().apply {
 +            difficulty = difficultyName
++            RlDifficulty.prepare(difficultyName, baseRuleset)
 +            numberOfCityStates = cityStates ?: 0
 +            minNumberOfCityStates = numberOfCityStates
 +            maxNumberOfCityStates = numberOfCityStates
@@ -3453,6 +3454,77 @@ index ccda80c8bc59126edc536cf9349141aaa3536f35..60fed1dbf6b2cc2616d13d7b0394a1b5
          // Find the index of the "-creategame" parameter
          val createGameArg = arg.find { it.startsWith("--creategame=") }
          if (createGameArg != null) {
+diff --git a/desktop/src/com/unciv/app/desktop/RlDifficulty.kt b/desktop/src/com/unciv/app/desktop/RlDifficulty.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..db602c5ac09bb78390740985f39ad8a1a56345cb
+--- /dev/null
++++ b/desktop/src/com/unciv/app/desktop/RlDifficulty.kt
+@@ -0,0 +1,65 @@
++package com.unciv.app.desktop
++
++import com.unciv.models.ruleset.Ruleset
++import com.unciv.models.ruleset.RulesetCache
++import com.unciv.models.ruleset.nation.Difficulty
++import kotlin.math.roundToInt
++
++/** RL: difficoltà a metà strada, perché tra due livelli del gioco il salto può essere troppo grande per imparare. */
++internal object RlDifficulty {
++
++    /** Se [name] è "<livello>-<livello>-<percentuale>" (es. "Prince-King-50") aggiunge quel livello intermedio a [baseRuleset].
++     *  Con 0 i valori sono quelli del primo livello, con 100 quelli del secondo. Gli altri nomi non cambiano nulla. */
++    fun prepare(name: String, baseRuleset: String) {
++        val ruleset = RulesetCache[baseRuleset]!!
++        if (name in ruleset.difficulties) return
++        val parts = name.split("-")
++        check(parts.size == 3 && parts[0] in ruleset.difficulties && parts[1] in ruleset.difficulties) { "difficoltà sconosciuta: $name" }
++        val share = parts[2].toInt() / 100f
++        check(share in 0f..1f) { "percentuale fuori da 0-100: $name" }
++        val from = ruleset.difficulties[parts[0]]!!
++        val to = ruleset.difficulties[parts[1]]!!
++        // I rivali usano in parte i valori "da giocatore" di un altro livello: vanno mescolati anche quelli
++        val rivals = mix("$name-AI", ruleset.rivalLevel(from), ruleset.rivalLevel(to), share)
++        ruleset.difficulties[rivals.name] = rivals
++        ruleset.difficulties[name] = mix(name, from, to, share).apply { aiDifficultyLevel = rivals.name }
++    }
++
++    private fun Ruleset.rivalLevel(level: Difficulty) = difficulties[level.aiDifficultyLevel] ?: difficulties["Chieftain"]!!
++
++    private fun mix(newName: String, a: Difficulty, b: Difficulty, share: Float): Difficulty {
++        fun of(x: Float, y: Float) = x + (y - x) * share
++        fun of(x: Int, y: Int) = of(x.toFloat(), y.toFloat()).roundToInt()
++        val nearest = if (share < 0.5f) a else b // elenchi: non si possono dividere
++        return Difficulty().apply {
++            name = newName
++            originRuleset = a.originRuleset
++            baseHappiness = of(a.baseHappiness, b.baseHappiness)
++            extraHappinessPerLuxury = of(a.extraHappinessPerLuxury, b.extraHappinessPerLuxury)
++            researchCostModifier = of(a.researchCostModifier, b.researchCostModifier)
++            unitCostModifier = of(a.unitCostModifier, b.unitCostModifier)
++            unitSupplyBase = of(a.unitSupplyBase, b.unitSupplyBase)
++            unitSupplyPerCity = of(a.unitSupplyPerCity, b.unitSupplyPerCity)
++            buildingCostModifier = of(a.buildingCostModifier, b.buildingCostModifier)
++            policyCostModifier = of(a.policyCostModifier, b.policyCostModifier)
++            unhappinessModifier = of(a.unhappinessModifier, b.unhappinessModifier)
++            barbarianBonus = of(a.barbarianBonus, b.barbarianBonus)
++            barbarianSpawnDelay = of(a.barbarianSpawnDelay, b.barbarianSpawnDelay)
++            playerBonusStartingUnits = ArrayList(nearest.playerBonusStartingUnits)
++            aiDifficultyLevel = nearest.aiDifficultyLevel
++            aiCityGrowthModifier = of(a.aiCityGrowthModifier, b.aiCityGrowthModifier)
++            aiUnitCostModifier = of(a.aiUnitCostModifier, b.aiUnitCostModifier)
++            aiBuildingCostModifier = of(a.aiBuildingCostModifier, b.aiBuildingCostModifier)
++            aiWonderCostModifier = of(a.aiWonderCostModifier, b.aiWonderCostModifier)
++            aiBuildingMaintenanceModifier = of(a.aiBuildingMaintenanceModifier, b.aiBuildingMaintenanceModifier)
++            aiUnitMaintenanceModifier = of(a.aiUnitMaintenanceModifier, b.aiUnitMaintenanceModifier)
++            aiUnitSupplyModifier = of(a.aiUnitSupplyModifier, b.aiUnitSupplyModifier)
++            aiFreeTechs = ArrayList(nearest.aiFreeTechs)
++            aiMajorCivBonusStartingUnits = ArrayList(nearest.aiMajorCivBonusStartingUnits)
++            aiCityStateBonusStartingUnits = ArrayList(nearest.aiCityStateBonusStartingUnits)
++            aiUnhappinessModifier = of(a.aiUnhappinessModifier, b.aiUnhappinessModifier)
++            turnBarbariansCanEnterPlayerTiles = of(a.turnBarbariansCanEnterPlayerTiles, b.turnBarbariansCanEnterPlayerTiles)
++            clearBarbarianCampReward = of(a.clearBarbarianCampReward, b.clearBarbarianCampReward)
++        }
++    }
++}
 diff --git a/desktop/src/com/unciv/app/desktop/RlSession.kt b/desktop/src/com/unciv/app/desktop/RlSession.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..7082f7df2b0390ad38f8008d95ca12ce9c479d56
