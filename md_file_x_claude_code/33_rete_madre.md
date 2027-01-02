@@ -177,3 +177,7 @@ Sulle 720 partite di `lungo` la quota di vittorie va letta contro quella alla pa
 **Regola fissata prima di vedere l'esito:** 120 mappe nuove (semi da 11.600.001 a 11.602.253) con almeno 8 rivali (il 5% di quelle estratte, anche in addestramento), reti `lungo`, situazione registrata turno per turno (`strumenti/morti.py`).
 - Vittorie alla pari attese 12,2. Con al massimo quelle vittorie la debolezza è confermata e diventa il prossimo obiettivo; sopra, non è un problema a parte.
 - Le registrazioni servono a vedere quando e come si perde, prima di scegliere il rimedio.
+
+**Esito (2/1/2027): debolezza non confermata, 19 vittorie su 120 contro 12,2 alla pari** (1,6 volte, come con meno rivali). Le 2 su 47 erano un caso.
+- Large 10 su 44, Huge 9 su 76. Sconfitte: 58 per vittoria scientifica di un rivale, 43 eliminazioni.
+- A Prince le reti vincono quindi circa 1,6 volte la quota alla pari su ogni dimensione e numero di rivali: niente addestramento a parte per le mappe grandi.
